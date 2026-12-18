@@ -483,6 +483,13 @@ async function runRound(s, reuseTrack) {
   if (!ok()) return;
   await untilUnpaused();
   if (!ok()) return;
+  // the final winner is decided: camera onto it (spotlight, label, confetti) before the winner screen
+  if (res.winnerId != null && typeof r.focusWinner === 'function') {
+    await safe(() => r.focusWinner(res.winnerId, { big: true }), 12000);
+    if (!ok()) return;
+    await untilUnpaused();
+    if (!ok()) return;
+  }
   destroyRace();
   setInRace(false);
   roundSnap = null;

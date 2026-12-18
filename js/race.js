@@ -3,6 +3,7 @@ import { World, STEP, ACTIVE, FINISHED, GONE, FROZEN, EV_FINISH, EV_FALL, HIT_BU
 import { drawTrack } from './tracks.js';
 import { Juice } from './juice.js';
 import { sfx } from './fx.js';
+import * as FX from './fx.js';
 import { MARBLE_RADIUS, WORLD_WIDTH, SEG_RADIUS } from './config.js';
 
 const TIMEOUT = 60;          // sim seconds before the race is called
@@ -20,6 +21,39 @@ const noop = () => {};
 // throttled sfx 'bounce'.
 let HITS = null;
 import('./hits.js').then((m) => { HITS = m.hits || null; }).catch((err) => { console.warn('[race] hits.js unavailable, using bounce sfx', err); });
+
+// Flags (js/flags.js, owner E) for the winner-focus label; without it the label shows the emoji label.
+let FLAGS = null;
+import('./flags.js').then((m) => { FLAGS = m; }).catch(() => { /* optional */ });
+
+// ---------- winner focus (see focusWinner) ----------
+const FOCUS_INK = '#1d2b53', FOCUS_GOLD = '#ffd23f', SPOT_RGB = '10,14,38', SPOT_FILL = 'rgb(10,14,38)';
+const SPOT_CLEAR = 0.42;       // fraction of the spotlight sprite's half-size that stays fully clear
+const prefersReduced = () => {
+  try { return !!(typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); } catch (e) { return false; }
+};
+const easeInOut = (p) => (p < 0.5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2);
+const easeOutBack = (p) => { const c = 1.9, q = p - 1; return 1 + (c + 1) * q * q * q + c * q * q; };
+const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
+let SPOT = null;               // radial "hole" sprite: clear centre, solid dark edges (built once)
+function spotSprite() {
+  if (SPOT || typeof document === 'undefined') return SPOT;
+  const c = document.createElement('canvas');
+  const z = 256, hz = z / 2;
+  c.width = c.height = z;
+  const g = c.getContext('2d');
+  const gr = g.createRadialGradient(hz, hz, 0, hz, hz, hz);
+  gr.addColorStop(0, `rgba(${SPOT_RGB},0)`);
+  gr.addColorStop(SPOT_CLEAR, `rgba(${SPOT_RGB},0)`);
+  gr.addColorStop(0.55, `rgba(${SPOT_RGB},0.35)`);
+  gr.addColorStop(0.75, `rgba(${SPOT_RGB},0.8)`);
+  gr.addColorStop(0.97, `rgba(${SPOT_RGB},1)`);
+  gr.addColorStop(1, `rgba(${SPOT_RGB},1)`);
+  g.fillStyle = gr;
+  g.fillRect(0, 0, z, z);
+  SPOT = c;
+  return c;
+}
 
 export class Race {
   constructor({ canvas, track, theme, marbles, highlight, onEvent }) {
@@ -73,6 +107,7 @@ export class Race {
     this.lastFinishSfx = -1;
     this._trackErr = false;
     this._elim = null;
+    this._focus = null;                     // winner focus state (focusWinner)
     this._hitsOn = false;                   // hits.begin() done for this race
     this._invVisW = 1 / (track.width || WORLD_WIDTH);
     this.viewLeft = 0;
@@ -186,6 +221,35 @@ export class Race {
     });
   }
 
+  /**
+   * Winner focus: ease the camera onto marble `id` (~0.6 s), zoom in, keep it centred while it rolls,
+   * slight slow-mo, spotlight + pulsing ring + a flag/name label beside it. Resolves after `hold`
+   * seconds on it; the camera then stays there until the race is destroyed. Waits while paused
+   * (the clock only runs in rendered frames); destroy() resolves it at once.
+   */
+  focusWinner(id, opts) {
+    return new Promise((resolve) => {
+      if (this.destroyed) { resolve(); return; }
+      const i = this.idx.get(id);
+      if (i === undefined || this.vis[i] !== 0 || this.world.state[i] === GONE) { resolve(); return; }
+      const o = opts || {};
+      const big = !!o.big, rm = prefersReduced();
+      let zoom = o.zoom != null && isFinite(o.zoom) ? +o.zoom : 2.2;
+      if (big) zoom = Math.max(zoom, 3);
+      if (rm) zoom = Math.min(zoom, big ? 1.7 : 1.5);
+      const prev = this._focus;
+      if (prev && prev.resolve) prev.resolve();   // superseded
+      const f = this._focus = {
+        i, t: 0, ease: rm ? 0.3 : 0.6, hold: o.hold != null && isFinite(o.hold) ? Math.max(0, +o.hold) : 1.7,
+        zoom, slowmo: rm ? 1 : Math.max(0.1, Math.min(1, o.slowmo != null && isFinite(o.slowmo) ? +o.slowmo : 0.6)),
+        label: o.label !== false, big, rm, resolve,
+        fromX: this.camX, fromY: this.camY, fromZ: this.zoom,
+        img: (prev && prev.img) || null, imgW: 0, imgH: 0, imgDpr: 0,
+      };
+      if (f.label) this._focusLabel(f);
+    });
+  }
+
   destroy() {
     if (this.destroyed) return;
     this.destroyed = true;
@@ -194,6 +258,7 @@ export class Race {
     window.removeEventListener('resize', this._onResize);
     window.removeEventListener('orientationchange', this._onResize);
     if (this._elim) { const r = this._elim.resolve; this._elim = null; r(); }
+    if (this._focus) { const r = this._focus.resolve; this._focus = null; if (r) r(); }
     if (this._hitsOn) { this._hitsOn = false; try { HITS.stop(); } catch (e) { /* ignore */ } }
     try { this.juice.clear(); } catch (e) { /* ignore */ }
     const c = this.canvas;
@@ -291,7 +356,7 @@ export class Race {
   }
 
   _clampCam() {
-    if (!this.W) return;
+    if (!this.W || this._focus) return;   // winner focus: centre on the marble even at the course edges
     const s = this.base * this.zoom;
     const visW = this.W / s, visH = this.H / s;
     const tw = this.track.width || WORLD_WIDTH;
@@ -335,6 +400,7 @@ export class Race {
     this._updateFalls(sdt);
     this.juice.update(dt * this.timeScale * (this.speed > 1 ? 1.3 : 1));
     this._updateElim(dt * this.speed);
+    if (this._focus) this._updateFocus(dt);
     this._updateCamera(dt);
     if (this.W && this.H) this._render();
   }
@@ -480,6 +546,7 @@ export class Race {
 
   // ---------- camera ----------
   _targetTimeScale() {
+    if (this._focus) return this._focus.slowmo;
     if (!this.running || this.doneEmitted) return 1;
     return this._slowmo ? 0.4 : this._photo ? 0.6 : 1;
   }
@@ -492,6 +559,7 @@ export class Race {
     let tx = tw / 2, ty = this.camY, tz = 1, k = 3;
     this._slowmo = false; this._photo = false;
 
+    if (this._focus && !this._elim) { this._focusCamera(dt); return; }
     if (this._elim) {
       const i = this._elim.list[this._elim.k];
       tx = w.x[i]; ty = w.y[i]; tz = 1.35; k = 5;
@@ -547,6 +615,175 @@ export class Race {
     this._clampCam();
   }
 
+  // ---------- winner focus ----------
+  _updateFocus(dt) {
+    const f = this._focus;
+    const t0 = f.t;
+    f.t += dt;                                  // real time: neither slow-mo nor 2x stretch the hold
+    if (f.big && t0 < f.ease && f.t >= f.ease) {
+      try { if (typeof FX.confetti === 'function') FX.confetti(2400, 1.3); } catch (e) { /* optional */ }
+    }
+    if (f.resolve && f.t >= f.ease + f.hold) { const r = f.resolve; f.resolve = null; r(); }
+    if (f.label && this.W && (!f.img || this.dpr !== f.imgDpr)) this._focusLabel(f);
+  }
+
+  _focusCamera(dt) {
+    const f = this._focus, w = this.world, i = f.i;
+    const tx = this.vis[i] === 1 ? this.fx[i] : w.x[i];
+    const ty = this.vis[i] === 1 ? this.fy[i] : w.y[i];
+    let tz = f.zoom;
+    if (!f.rm && f.t > f.ease) tz *= 1 + (f.big ? 0.08 : 0.05) * clamp01((f.t - f.ease) / Math.max(0.6, f.hold)); // slow push-in
+    const p = f.ease > 0 ? clamp01(f.t / f.ease) : 1;
+    if (p < 1) {
+      const e = easeInOut(p);
+      this.camX = f.fromX + (tx - f.fromX) * e;
+      this.camY = f.fromY + (ty - f.fromY) * e;
+      this.zoom = f.fromZ + (tz - f.fromZ) * e;
+    } else {
+      const a = 1 - Math.exp(-dt * 12);
+      this.camX += (tx - this.camX) * a;
+      this.camY += (ty - this.camY) * a;
+      this.zoom += (tz - this.zoom) * a;
+    }
+  }
+
+  /** Pre-render the label (flag disc + outlined name) once; re-done when fonts arrive or the dpr changes. */
+  _focusLabel(f) {
+    if (typeof document === 'undefined' || !this.W) return;
+    const info = this.infos[f.i];
+    const dpr = this.dpr || 1;
+    const base = Math.max(22, Math.min(40, Math.min(this.W, this.H) * 0.042)) * (f.big ? 1.3 : 1);
+    const fs = Math.round(base * dpr);
+    const font = `${fs}px 'Lilita One', 'Arial Rounded MT Bold', system-ui, sans-serif`;
+    const c = f.img || document.createElement('canvas');
+    const g = c.getContext('2d');
+    const name = String(info.name || '').toUpperCase();
+    g.font = font;
+    const tw = Math.ceil(g.measureText(name).width);
+    const sw = Math.max(3, Math.round(fs * 0.13));       // outline width (each side)
+    const dd = Math.round(fs * 1.35), gap = Math.round(fs * 0.28), sh = Math.round(fs * 0.09);
+    const W = sw * 2 + dd + gap + tw + sw * 2, H = Math.max(dd, Math.round(fs * 1.3)) + sw * 2 + sh;
+    c.width = W; c.height = H;
+    g.clearRect(0, 0, W, H);
+    // flag (or emoji / colour) disc
+    const cx = sw + dd / 2, cy = (H - sh) / 2, rr = dd / 2;
+    g.fillStyle = 'rgba(29,43,83,0.45)';
+    g.beginPath(); g.arc(cx, cy + sh, rr + sw * 0.5, 0, Math.PI * 2); g.fill();
+    g.save();
+    g.beginPath(); g.arc(cx, cy, rr, 0, Math.PI * 2); g.clip();
+    if (info.flag && FLAGS && typeof FLAGS.paintFlag === 'function') {
+      try { FLAGS.paintFlag(g, info.flag, cx - rr, cy - rr, dd, dd); } catch (e) { g.fillStyle = info.color || '#fff'; g.fillRect(cx - rr, cy - rr, dd, dd); }
+    } else {
+      g.fillStyle = info.color || '#ffffff'; g.fillRect(cx - rr, cy - rr, dd, dd);
+      if (info.label) {
+        g.font = `${Math.round(dd * 0.62)}px 'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji', system-ui, sans-serif`;
+        g.textAlign = 'center'; g.textBaseline = 'middle';
+        g.fillText(info.label, cx, cy + dd * 0.04);
+      }
+    }
+    const gl = g.createRadialGradient(cx - rr * 0.35, cy - rr * 0.45, rr * 0.05, cx, cy, rr);
+    gl.addColorStop(0, 'rgba(255,255,255,0.55)'); gl.addColorStop(0.35, 'rgba(255,255,255,0.06)');
+    gl.addColorStop(0.8, 'rgba(0,0,0,0)'); gl.addColorStop(1, 'rgba(0,0,0,0.25)');
+    g.fillStyle = gl; g.fillRect(cx - rr, cy - rr, dd, dd);
+    g.restore();
+    g.lineWidth = sw; g.strokeStyle = FOCUS_INK;
+    g.beginPath(); g.arc(cx, cy, rr, 0, Math.PI * 2); g.stroke();
+    // name: drop shadow, thick ink outline, white (gold for the champion) fill
+    g.font = font; g.textAlign = 'left'; g.textBaseline = 'middle'; g.lineJoin = 'round'; g.miterLimit = 2;
+    const x = sw * 2 + dd + gap, y = cy + fs * 0.04;
+    g.lineWidth = sw * 2; g.strokeStyle = FOCUS_INK; g.fillStyle = FOCUS_INK;
+    g.strokeText(name, x, y + sh); g.fillText(name, x, y + sh);
+    g.strokeText(name, x, y);
+    g.fillStyle = f.big ? FOCUS_GOLD : '#ffffff';
+    g.fillText(name, x, y);
+    f.img = c; f.imgW = W; f.imgH = H; f.imgDpr = dpr;
+    // Lilita One not in yet: draw now with the fallback, redo once it has loaded
+    try {
+      const fonts = document.fonts;
+      if (fonts && fonts.check && !fonts.check(font) && !f.fontWait) {
+        f.fontWait = true;
+        fonts.load(font).then(() => { if (this._focus === f && !this.destroyed) this._focusLabel(f); }, () => {});
+      }
+    } catch (e) { /* ignore */ }
+  }
+
+  _drawFocus(ctx, S, ox, oy) {
+    const f = this._focus, w = this.world, i = f.i;
+    const dpr = this.dpr, cw = this.canvas.width, ch = this.canvas.height;
+    const fallen = this.vis[i] === 1;
+    const x = fallen ? this.fx[i] : w.x[i], y = fallen ? this.fy[i] : w.y[i];
+    const px = x * S + ox, py = y * S + oy, pr = w.r[i] * S;
+    const t = f.t, ease = f.ease;
+    const fade = easeInOut(clamp01(t / Math.max(0.15, ease)));
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+
+    // spotlight: dark everywhere except a soft hole around the marble (sprite + 4 solid rects, no allocations)
+    const spot = spotSprite();
+    const dark = (f.big ? 0.72 : 0.64) * fade;
+    if (spot && dark > 0.004) {
+      const half = Math.round(pr * 2.5 / SPOT_CLEAR * (1 + 1.4 * (1 - fade)));
+      const sx = Math.round(px) - half, sy = Math.round(py) - half, sz = half * 2;
+      ctx.globalAlpha = dark;
+      ctx.drawImage(spot, sx, sy, sz, sz);
+      ctx.fillStyle = SPOT_FILL;
+      if (sy > 0) ctx.fillRect(0, 0, cw, sy);
+      if (sy + sz < ch) ctx.fillRect(0, sy + sz, cw, ch - sy - sz);
+      const y0 = sy < 0 ? 0 : sy, y1 = sy + sz > ch ? ch : sy + sz;
+      if (y1 > y0) {
+        if (sx > 0) ctx.fillRect(0, y0, sx, y1 - y0);
+        if (sx + sz < cw) ctx.fillRect(sx + sz, y0, cw - sx - sz, y1 - y0);
+      }
+    }
+
+    // pulsing glow ring (pops in as the camera arrives) + ripples
+    const ap = clamp01((t - ease * 0.45) / 0.4);
+    let ringR = pr * 1.6;
+    if (ap > 0) {
+      const pulse = f.rm ? 0 : Math.sin(t * 6.5);
+      ringR = pr * (1.55 + 0.1 * pulse) * (0.55 + 0.45 * easeOutBack(ap));
+      const lw = Math.max(3 * dpr, pr * 0.15);
+      const a = Math.min(1, ap * 2.5);
+      if (!f.rm) {
+        for (let k = 0; k < 2; k++) {
+          const ph = ((t + k * 0.55) % 1.1) / 1.1;
+          ctx.globalAlpha = a * (1 - ph) * 0.75;
+          ctx.lineWidth = lw * (1 - ph * 0.6);
+          ctx.strokeStyle = FOCUS_GOLD;
+          ctx.beginPath(); ctx.arc(px, py, ringR + pr * 1.5 * ph, 0, Math.PI * 2); ctx.stroke();
+        }
+      }
+      ctx.globalAlpha = a * (0.35 + 0.15 * pulse);
+      ctx.lineWidth = lw * 3.2; ctx.strokeStyle = FOCUS_GOLD;
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.beginPath(); ctx.arc(px, py, ringR, 0, Math.PI * 2); ctx.stroke();
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = a;
+      ctx.lineWidth = lw + 4 * dpr; ctx.strokeStyle = FOCUS_INK;
+      ctx.beginPath(); ctx.arc(px, py, ringR, 0, Math.PI * 2); ctx.stroke();
+      ctx.lineWidth = lw; ctx.strokeStyle = FOCUS_GOLD;
+      ctx.stroke();
+      ctx.lineWidth = lw * 0.35; ctx.strokeStyle = '#fff8d0';
+      ctx.beginPath(); ctx.arc(px, py, ringR - lw * 0.15, Math.PI * 1.1, Math.PI * 1.6); ctx.stroke();
+    }
+
+    // label beside the marble (right; else left; else above), popping in after the ring
+    const lp = clamp01((t - ease * 0.7) / 0.38);
+    if (f.label && f.img && lp > 0) {
+      const sc = f.rm ? 1 : easeOutBack(lp);
+      const lw = f.imgW * sc, lh = f.imgH * sc;
+      const m = 10 * dpr, gap = 12 * dpr + pr * 0.25;
+      let lx = px + ringR + gap, ly = py - lh / 2 + (f.rm ? 0 : Math.sin(t * 3) * 2.5 * dpr);
+      if (lx + f.imgW > cw - m) {
+        lx = px - ringR - gap - lw;
+        if (lx < m) { lx = px - lw / 2; ly = py - ringR - gap - lh; if (lx < m) lx = m; if (lx + lw > cw - m) lx = cw - m - lw; }
+      }
+      if (ly < m) ly = m; else if (ly + lh > ch - m) ly = ch - m - lh;
+      ctx.globalAlpha = Math.min(1, lp * 3);
+      ctx.drawImage(f.img, lx, ly, lw, lh);
+    }
+    ctx.globalAlpha = 1;
+  }
+
   // ---------- render ----------
   _render() {
     const ctx = this.ctx, c = this.canvas, w = this.world;
@@ -573,9 +810,10 @@ export class Race {
 
     const s = this._s;
     const top = this.viewTop - 60, bot = this.viewBottom + 60;
+    const fi = this._focus ? this._focus.i : -1;   // the focused winner glows and draws on top
     for (let pass = 0; pass < 2; pass++) {
       for (let i = 0; i < this.n; i++) {
-        if (this.hl[i] !== pass) continue;
+        if ((this.hl[i] === 1 || i === fi ? 1 : 0) !== pass) continue;
         const v = this.vis[i];
         if (v === 2) continue;
         if (v === 1) {
@@ -595,6 +833,7 @@ export class Race {
     }
     ctx.globalAlpha = 1;
     this.juice.drawEffects(ctx);
+    if (this._focus) this._drawFocus(ctx, S, ox, oy);
   }
 
   // ---------- start gate ----------

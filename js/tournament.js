@@ -866,6 +866,19 @@ class Tournament {
     if (d) { try { d(); } catch (e) { /* ignore */ } }
   }
 
+  /** Winner focus (race.focusWinner): camera onto the marble with a spotlight + label. The pause button
+   *  drives the race again meanwhile (the focus clock waits while paused); exit aborts through guard(). */
+  async focusOn(id, opts) {
+    const r = this.race;
+    if (!r || typeof r.focusWinner !== 'function' || id == null) return;
+    this.attachPause();
+    try {
+      await this.guard(r.focusWinner(id, opts));
+    } finally {
+      if (!this.dead) this.detachPause();
+    }
+  }
+
   endRace() {
     this.detachPause();
     if (this.race) { try { this.race.destroy(); } catch (e) { /* ignore */ } this.race = null; }
@@ -897,6 +910,8 @@ class Tournament {
     ranking.forEach((id, i) => this.note(id, `${label}: ${ord(i + 1)}`));
 
     const winner = this.byId.get(ranking[0]);
+    // the race is decided: camera onto the winner first, THEN the "<COUNTRY> WINS!" banner
+    await this.focusOn(winner.id);
     this.fx('confetti', 1800, 0.8);
     this.au('stinger', 'airhorn');
     if (!this.dev.speed) await this.guard(this.fx('banner', `${winner.name.toUpperCase()} WINS!`, `${label} · top ${adv} go through`));
@@ -1016,7 +1031,11 @@ class Tournament {
       if (res.winnerId != null) {
         this.final.winner = res.winnerId;
         this.note(res.winnerId, 'Grand Finale: CHAMPION!');
-        await this.sleep(500);
+        await this.sleep(250);
+        // the champion: big zoom + spotlight + confetti on the race, then the champion screen
+        this.au('stinger', 'airhorn');
+        await this.focusOn(res.winnerId, { big: true, hold: 2.2 });
+        await this.sleep(300);
         this.endRace();
         return;
       }
