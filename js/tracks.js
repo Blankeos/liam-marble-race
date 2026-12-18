@@ -858,7 +858,7 @@ function drawFinish(g, tr, th, y0, y1) {
   g.strokeStyle = th.ink; g.lineWidth = 2.5; g.strokeRect(x0, fy - sq, x1 - x0, sq * 2);
   // "FINISH" sign in the basin, under the chute
   const ty = ch.y1 + 70;
-  g.font = '900 40px ui-rounded, "SF Pro Rounded", "Arial Rounded MT Bold", system-ui, sans-serif';
+  g.font = '40px "Lilita One", "Arial Rounded MT Bold", system-ui, sans-serif';
   g.textAlign = 'center'; g.textBaseline = 'middle';
   g.lineWidth = 8; g.strokeStyle = th.ink; g.strokeText('FINISH', 500, ty);
   g.fillStyle = '#ffd23f'; g.fillText('FINISH', 500, ty);
@@ -952,7 +952,7 @@ function drawStaticFlat(g, tr, th, y0, y1) {
   if (ch && tr.finishY + 30 > y0 && tr.finishY - 200 < y1) {
     g.fillStyle = th.red; g.fillRect(ch.x0, tr.finishY - 5, ch.x1 - ch.x0, 10);
     g.strokeStyle = th.ink; g.lineWidth = 1.5; g.strokeRect(ch.x0, tr.finishY - 5, ch.x1 - ch.x0, 10);
-    g.font = '900 40px ui-rounded, "SF Pro Rounded", "Arial Rounded MT Bold", system-ui, sans-serif';
+    g.font = '40px "Lilita One", "Arial Rounded MT Bold", system-ui, sans-serif';
     g.textAlign = 'center'; g.textBaseline = 'middle';
     g.lineWidth = 6; g.strokeStyle = '#2b2b2b'; g.strokeText('FINISH', 500, ch.y1 + 70);
     g.fillStyle = '#ffffff'; g.fillText('FINISH', 500, ch.y1 + 70);

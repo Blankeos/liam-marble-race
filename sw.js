@@ -1,5 +1,5 @@
 // Offline cache: network-first for the app shell so updates land, cache fallback when offline.
-const CACHE = 'marble-race-v2';
+const CACHE = 'marble-race-v3';
 const ASSETS = [
   './',
   'index.html',

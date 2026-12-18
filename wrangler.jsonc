@@ -1,0 +1,6 @@
+{
+  // Static site on Cloudflare Workers static assets. Carlo's PERSONAL account only (wrangler profile "personal").
+  "name": "liam-marble-race",
+  "compatibility_date": "2026-12-16",
+  "assets": { "directory": "./dist" }
+}

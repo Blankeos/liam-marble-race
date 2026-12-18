@@ -156,8 +156,8 @@ export function setSkyMood(mood /*'day'|'night'|'candy'*/, round /*number: shift
 - Performance: cap devicePixelRatio at 2, reuse objects, no per-frame allocations in hot loops, cache sprites. Must stay smooth with 40 marbles on an iPad.
 
 ## 🏆 Countries Tournament (added later — everyone read)
-Liam's favorite video is "56 Countries Marbles Tournament" (Algodoo, by Honey's Marble): https://www.youtube.com/watch?v=_OIcZ_xRnqc. In that look, **the flag fills the WHOLE marble** (not an emoji on a colored ball). Each marble leaves a long, thick, soft motion trail in its flag's main color. Shapes are clean, flat, physics-sandbox style: solid gray blocks, a bright green wall, a red line. The background is black there, but ours stays SKY.
-- Start screen (B): a third big button **"🏆 Countries Tournament"** that calls `startTournament(ctx)` from `js/tournament.js`, plus a small link **"▶︎ Liam's favorite video"** → `<a href="https://www.youtube.com/watch?v=_OIcZ_xRnqc" target="_blank" rel="noopener">` (just a link, no embed).
+Style reference: Liam's favorite "56 Countries Marbles Tournament" videos (Algodoo, by Honey's Marble). Reference only; nothing in the app links to it. In that look, **the flag fills the WHOLE marble** (not an emoji on a colored ball). Each marble leaves a long, thick, soft motion trail in its flag's main color. Shapes are clean, flat, physics-sandbox style: solid gray blocks, a bright green wall, a red line. The background is black there, but ours stays SKY.
+- Start screen (B): a third big button **"Countries Tournament"** that calls `startTournament(ctx)` from `js/tournament.js`. (No video link: the video was only a style reference; Carlo removed the link.)
 - **E (tournament)** owns `js/flags.js`, `js/tournament.js`, `css/tournament.css`, and `dev/E-*.html`.
 ```js
 // flags.js

@@ -11,6 +11,7 @@
 
 import { COUNTRIES, paintFlag, flagEmoji } from './flags.js';
 import { minEliminations } from './config.js';
+import { icon } from './icons.js';
 
 const TAU = Math.PI * 2;
 const HEATS = 4, HEAT_SIZE = 14, HEAT_ADV = 5;
@@ -82,6 +83,78 @@ function bigText(text, cls = '') {
   return h('span', { class: 'tny-ot ' + cls, 'data-t': text }, h('span', { class: 'tny-ot-f' }, text));
 }
 
+/** A UI icon (Phosphor fill SVG from icons.js): 1em, currentColor. */
+function ic(name, cls = '') {
+  const s = document.createElement('span');
+  s.className = 'tny-ic' + (cls ? ' ' + cls : '');
+  s.setAttribute('aria-hidden', 'true');
+  s.innerHTML = icon(name);
+  return s;
+}
+/** Icon + text, for pills, tags and buttons. */
+function lbl(name, text, after = false) {
+  const t = h('span', { class: 'tny-lbl-t' }, text);
+  return after ? [t, ic(name)] : [ic(name), t];
+}
+
+// Sports-style 3-letter codes, shown instead of a name when a leaderboard cell is too narrow for it.
+const CODE3 = {
+  JP: 'JPN', PH: 'PHI', BR: 'BRA', US: 'USA', CN: 'CHN', SE: 'SWE', DE: 'GER', FR: 'FRA', IT: 'ITA', GB: 'GBR', KR: 'KOR', IN: 'IND',
+  CA: 'CAN', MX: 'MEX', AR: 'ARG', ES: 'ESP', PT: 'POR', NL: 'NED', BE: 'BEL', CH: 'SUI', AT: 'AUT', PL: 'POL', UA: 'UKR', RU: 'RUS',
+  NO: 'NOR', DK: 'DEN', FI: 'FIN', IS: 'ISL', IE: 'IRL', GR: 'GRE', TR: 'TUR', EG: 'EGY', ZA: 'RSA', NG: 'NGR', KE: 'KEN', GH: 'GHA',
+  MA: 'MAR', SA: 'KSA', IL: 'ISR', AU: 'AUS', NZ: 'NZL', ID: 'INA', TH: 'THA', VN: 'VIE', MY: 'MAS', SG: 'SGP', PK: 'PAK', BD: 'BAN',
+  CL: 'CHI', CO: 'COL', PE: 'PER', UY: 'URU', JM: 'JAM', CU: 'CUB', HR: 'CRO', CZ: 'CZE', HU: 'HUN', RO: 'ROU', QA: 'QAT', AE: 'UAE',
+  CR: 'CRC', ET: 'ETH', SN: 'SEN', CM: 'CMR', CI: 'CIV', EE: 'EST', LT: 'LTU', TN: 'TUN', DZ: 'ALG', BG: 'BUL', KZ: 'KAZ', GE: 'GEO',
+  TT: 'TTO', PA: 'PAN',
+};
+const code3 = (m) => CODE3[m.flag] || m.name.replace(/[^A-Za-z]/g, '').slice(0, 3).toUpperCase();
+
+/** A country name that never breaks mid-word: fitNames() swaps in the 3-letter code if it can't fit. */
+function nameEl(m, lines = 1, cls = 'tny-nm') {
+  return h('span', { class: cls + ' tny-fit', 'data-name': m.name, 'data-code': code3(m), 'data-lines': String(lines) }, m.name);
+}
+
+let measureCtx = null;
+/** For every .tny-fit in root: keep the full name if each word fits the box width and it needs at most
+ *  data-lines lines (1 line may end in an ellipsis); otherwise show the 3-letter code. */
+function fitNames(root) {
+  if (!root) return;
+  const els = root.querySelectorAll('.tny-fit');
+  if (!els.length) return;
+  if (!measureCtx) measureCtx = document.createElement('canvas').getContext('2d');
+  const g = measureCtx;
+  const fitsAt = (name, w, maxLines, scale) => {
+    const space = g.measureText(' ').width * scale;
+    let lines = 1, lineW = 0;
+    for (const word of name.split(/\s+/)) {
+      const ww = g.measureText(word).width * scale;
+      if (ww > w + 0.5) return false;
+      if (lineW === 0) lineW = ww;
+      else if (lineW + space + ww <= w + 0.5) lineW += space + ww;
+      else { lines++; lineW = ww; }
+    }
+    return maxLines === 1 || lines <= maxLines;
+  };
+  let lastFont = '';
+  for (const el of els) {
+    const name = el.dataset.name;
+    el.textContent = name;
+    el.classList.remove('code');
+    el.style.removeProperty('font-size');
+    const w = el.clientWidth;
+    if (!w || el.offsetParent === null) continue;
+    const cs = getComputedStyle(el);
+    const font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+    if (font !== lastFont) { g.font = font; lastFont = font; }
+    const maxLines = +el.dataset.lines || 1;
+    if (fitsAt(name, w, maxLines, 1)) continue;
+    // a little smaller still reads fine; past that, the 3-letter code beats a broken word
+    if (fitsAt(name, w, maxLines, 0.86)) { el.style.fontSize = (parseFloat(cs.fontSize) * 0.86).toFixed(1) + 'px'; continue; }
+    el.textContent = el.dataset.code;
+    el.classList.add('code');
+  }
+}
+
 // ------------------------------------------------------------------------------------ public
 let current = null;
 
@@ -112,11 +185,20 @@ class Tournament {
 
   // ---------------------------------------------------------------- lifecycle
   mount() {
+    // fonts.css (Lilita One + Nunito): index.html links it; add it only if a page forgot.
+    if (!document.querySelector('link[href*="fonts.css"]')) {
+      const fl = document.createElement('link');
+      fl.rel = 'stylesheet';
+      fl.href = new URL('../css/fonts.css', import.meta.url).href;
+      document.head.insertBefore(fl, document.head.firstChild);
+    }
     if (!document.querySelector('link[data-tny-css]')) {
       const link = document.createElement('link');
       link.rel = 'stylesheet';
       link.href = new URL('../css/tournament.css', import.meta.url).href;
       link.setAttribute('data-tny-css', '');
+      // names are measured against the styled layout, so remember when the sheet is in
+      this.cssReady = new Promise((res) => { link.onload = res; link.onerror = res; setTimeout(res, 2500); });
       document.head.appendChild(link);
     }
     // hide the game's own screens while the tournament runs
@@ -127,12 +209,23 @@ class Tournament {
     }
     this.root = h('div', { class: 'tny' + (reduced() ? ' tny-reduce' : ''), lang: 'en' });
     this.stage = h('div', { class: 'tny-stage' });
-    this.exitBtn = h('button', { class: 'tny-icon tny-exit', 'aria-label': 'Exit tournament', onclick: () => this.askExit() }, '✖');
+    this.exitBtn = h('button', { class: 'tny-icon tny-exit', 'aria-label': 'Exit tournament', onclick: () => this.askExit() }, ic('exit'));
     this.root.append(this.stage, this.exitBtn);
     this.app.appendChild(this.root);
-    const onResize = () => { this.measureCorner(); if (this.board) this.layoutBoard(); };
+    const onResize = () => {
+      this.measureCorner();
+      if (this.board) this.layoutBoard();
+      else fitNames(this.stage);
+    };
     window.addEventListener('resize', onResize);
     this.cleanups.push(() => window.removeEventListener('resize', onResize));
+    // the corner grows/shrinks (⏸ shows while a race is attached): keep our padding in step
+    const corner = document.getElementById('hud-corner');
+    if (corner && typeof ResizeObserver === 'function') {
+      const ro = new ResizeObserver(() => this.measureCorner());
+      ro.observe(corner);
+      this.cleanups.push(() => ro.disconnect());
+    }
   }
 
   async load() {
@@ -141,6 +234,17 @@ class Tournament {
       imp('./tracks.js'), imp('./race.js'), imp('./fx.js'), imp('./sky.js'), imp('./game.js'), imp('./audio.js'),
     ]);
     this.M = { tracks, race, fx, sky, game, audio: audio && (audio.audio || audio.default) };
+    // styles + fonts first: names are measured (fitNames) with the real layout and Nunito / Lilita One metrics
+    if (this.cssReady) await this.cssReady;
+    try {
+      if (document.fonts) {
+        await Promise.race([
+          Promise.all([document.fonts.load("400 32px 'Lilita One'"), document.fonts.load("900 16px 'Nunito'"), document.fonts.load("800 16px 'Nunito'")])
+            .then(() => document.fonts.ready),
+          new Promise((r) => setTimeout(r, 2500)),
+        ]);
+      }
+    } catch (e) { /* fonts are optional */ }
     this.check();
   }
 
@@ -194,8 +298,8 @@ class Tournament {
       h('div', { class: 'tny-card tny-modal-card tny-in' },
         h('div', { class: 'tny-h2' }, bigText('Leave the tournament?')),
         h('div', { class: 'tny-row' },
-          h('button', { class: 'tny-btn tny-lime', onclick: close }, 'Keep racing'),
-          h('button', { class: 'tny-btn tny-pink', onclick: () => { close(); this.exit(); } }, 'Exit'))));
+          h('button', { class: 'tny-btn tny-lime', onclick: close }, lbl('play', 'Keep racing')),
+          h('button', { class: 'tny-btn tny-pink', onclick: () => { close(); this.exit(); } }, lbl('home', 'Exit')))));
     this.root.appendChild(this.modal);
   }
 
@@ -226,6 +330,8 @@ class Tournament {
     el.classList.add('tny-scr', 'tny-in');
     this.stage.replaceChildren(el);
     this.measureCorner();
+    fitNames(el);
+    requestAnimationFrame(() => { if (el.isConnected && !this.board) fitNames(el); });
     return el;
   }
 
@@ -284,7 +390,7 @@ class Tournament {
   async run() {
     try {
       this.mount();
-      this.show(h('div', { class: 'tny-loading' }, bigText('🏆 Loading…')));
+      this.show(h('div', { class: 'tny-loading' }, ic('trophy', 'tny-deco tny-gold-ic'), bigText('Loading…')));
       await this.load();
       this.check();
       this.setup();
@@ -326,7 +432,7 @@ class Tournament {
       h('div', { class: 'tny-card' },
         h('div', { class: 'tny-h2' }, bigText('Oops! The tournament tripped.')),
         h('p', { class: 'tny-p' }, String((e && e.message) || e)),
-        h('button', { class: 'tny-btn tny-pink', onclick: () => this.exit() }, '🏠 Exit')));
+        h('button', { class: 'tny-btn tny-pink', onclick: () => this.exit() }, lbl('home', 'Exit'))));
     el.classList.add('tny-scr', 'tny-in');
     this.stage.replaceChildren(el);
   }
@@ -352,31 +458,32 @@ class Tournament {
   // ---------------------------------------------------------------- intro
   async intro() {
     const grid = h('div', { class: 'tny-intro-grid' });
-    const pickLbl = h('div', { class: 'tny-pick-lbl' }, '⭐ Tap a flag to cheer for it!');
+    const pickTxt = h('span', { class: 'tny-lbl-t' }, 'Tap a flag to cheer for it!');
+    const pickLbl = h('div', { class: 'tny-pick-lbl' }, ic('star'), pickTxt);
     const cells = new Map();
     for (const m of this.marbles.slice().sort((a, b) => a.name.localeCompare(b.name))) {
       const cell = h('button', { class: 'tny-flagcell', 'aria-label': m.name },
-        flagBall(m.flag, 72), h('span', { class: 'tny-flagname' }, m.name));
+        flagBall(m.flag, 72), nameEl(m, 2, 'tny-flagname'));
       cell.addEventListener('click', () => {
         this.pick = this.pick === m.id ? null : m.id;
         for (const [id, c] of cells) c.classList.toggle('on', id === this.pick);
-        pickLbl.textContent = this.pick == null ? '⭐ Tap a flag to cheer for it!' : `⭐ You cheer for ${m.name}!`;
+        pickTxt.textContent = this.pick == null ? 'Tap a flag to cheer for it!' : `You cheer for ${m.name}!`;
         pickLbl.classList.toggle('on', this.pick != null);
         this.sfx('click');
       });
       cells.set(m.id, cell);
       grid.append(cell);
     }
-    const go = h('button', { class: 'tny-btn tny-lime tny-xl tny-go' }, 'START ▶');
+    const go = h('button', { class: 'tny-btn tny-lime tny-xl tny-go' }, lbl('play', 'START', true));
     const el = h('div', { class: 'tny-intro' },
       h('div', { class: 'tny-intro-head' },
-        h('div', { class: 'tny-trophy' }, '🏆'),
+        h('div', { class: 'tny-trophy' }, ic('trophy', 'tny-deco tny-gold-ic')),
         h('div', { class: 'tny-title' }, bigText('COUNTRIES'), bigText('TOURNAMENT', 'tny-gold')),
         h('div', { class: 'tny-tag' }, `${TOTAL} nations · 1 champion`),
         h('div', { class: 'tny-format' },
-          h('span', { class: 'tny-step' }, `🏁 ${HEATS} Heats`), h('span', { class: 'tny-arrow' }, '➜'),
-          h('span', { class: 'tny-step' }, `⚔️ ${SEMIS} Semis`), h('span', { class: 'tny-arrow' }, '➜'),
-          h('span', { class: 'tny-step tny-step-gold' }, '👑 Grand Finale')),
+          h('span', { class: 'tny-step' }, lbl('flag-checkered', `${HEATS} Heats`)), h('span', { class: 'tny-arrow' }, ic('caret-right')),
+          h('span', { class: 'tny-step' }, lbl('medal', `${SEMIS} Semis`)), h('span', { class: 'tny-arrow' }, ic('caret-right')),
+          h('span', { class: 'tny-step tny-step-gold' }, lbl('crown', 'Grand Finale'))),
         pickLbl),
       h('div', { class: 'tny-intro-body' }, grid),
       h('div', { class: 'tny-bottom' }, go));
@@ -396,8 +503,8 @@ class Tournament {
         const st = opts.status ? opts.status(id) : '';
         const ball = flagBall(m.flag, 40);
         const cell = h('span', { class: 'tny-bf ' + st, title: m.name }, ball);
-        if (st === 'adv') cell.append(h('span', { class: 'tny-bf-mark' }, '✓'));
-        if (id === this.pick) cell.classList.add('picked');
+        if (st === 'adv') cell.append(h('span', { class: 'tny-bf-mark' }, ic('check-fat')));
+        if (id === this.pick) { cell.classList.add('picked'); cell.append(h('span', { class: 'tny-bf-star' }, ic('star'))); }
         wrap.append(cell);
       }
       return wrap;
@@ -408,7 +515,7 @@ class Tournament {
       return wrap;
     };
     const card = (title, body, state) => h('div', { class: 'tny-bcard ' + state },
-      h('div', { class: 'tny-bcard-h' }, title, state === 'next' ? h('span', { class: 'tny-next-tag' }, 'NEXT!') : state === 'done' ? h('span', { class: 'tny-done-tag' }, '✓') : null),
+      h('div', { class: 'tny-bcard-h' }, title, state === 'next' ? h('span', { class: 'tny-next-tag' }, 'NEXT!') : state === 'done' ? h('span', { class: 'tny-done-tag' }, ic('check-fat')) : null),
       body);
     const qStatus = (g) => (id) => (g.result ? (g.result.advanced.includes(id) ? 'adv' : 'out') : '');
 
@@ -416,28 +523,28 @@ class Tournament {
       g.result ? 'done' : next.kind === 'heat' && next.index === i ? 'next' : ''));
     const semiCards = this.semis.map((g, i) => card(`Semi ${i + 1}`, g.ids ? mkFlags(g.ids, { status: qStatus(g), cols: 5 }) : placeholders(SEMI_SIZE, 5),
       g.result ? 'done' : next.kind === 'semi' && next.index === i ? 'next' : ''));
-    const finalCard = card('👑 Grand Finale', this.final.ids ? mkFlags(this.final.ids, { cols: 4 }) : placeholders(SEMIS * SEMI_ADV, 4),
+    const finalCard = card(lbl('crown', 'Grand Finale'), this.final.ids ? mkFlags(this.final.ids, { cols: 4 }) : placeholders(SEMIS * SEMI_ADV, 4),
       next.kind === 'final' ? 'next' : '');
-    const champCard = h('div', { class: 'tny-bcard tny-champ-card' }, h('div', { class: 'tny-bcard-h' }, 'Champion'), h('div', { class: 'tny-champ-q' }, '🏆'), h('div', { class: 'tny-champ-qm' }, '?'));
+    const champCard = h('div', { class: 'tny-bcard tny-champ-card' }, h('div', { class: 'tny-bcard-h' }, 'Champion'), h('div', { class: 'tny-champ-q' }, ic('trophy', 'tny-deco tny-gold-ic')), h('div', { class: 'tny-champ-qm' }, '?'));
 
     const stepIdx = next.kind === 'heat' ? 0 : next.kind === 'semi' ? 1 : 2;
     const label = next.kind === 'heat' ? `HEAT ${next.index + 1} of ${HEATS}` : next.kind === 'semi' ? `SEMI-FINAL ${next.index + 1}` : 'GRAND FINALE';
     const sub = next.kind === 'heat' ? `${HEAT_SIZE} nations · top ${HEAT_ADV} go through`
       : next.kind === 'semi' ? `${SEMI_SIZE} nations · top ${SEMI_ADV} go through` : `${SEMIS * SEMI_ADV} nations · last place is out every race`;
-    const goTxt = next.kind === 'heat' ? `RACE HEAT ${next.index + 1} ▶` : next.kind === 'semi' ? `RACE SEMI ${next.index + 1} ▶` : 'TO THE FINALE ▶';
+    const goTxt = next.kind === 'heat' ? `RACE HEAT ${next.index + 1}` : next.kind === 'semi' ? `RACE SEMI ${next.index + 1}` : 'TO THE FINALE';
 
-    const go = h('button', { class: 'tny-btn tny-lime tny-lg tny-go' }, goTxt);
+    const go = h('button', { class: 'tny-btn tny-lime tny-lg tny-go' }, lbl('play', goTxt, true));
     const bar = h('div', { class: 'tny-auto-fill' });
     const el = h('div', { class: 'tny-bracket' },
       h('div', { class: 'tny-top' },
         h('div', { class: 'tny-h1' }, bigText(label, stepIdx === 2 ? 'tny-gold' : '')),
         h('div', { class: 'tny-row tny-pills' },
           h('span', { class: 'tny-pill tny-pill-sun' }, sub),
-          h('span', { class: 'tny-pill' }, `🌍 ${alive} nations left`))),
+          h('span', { class: 'tny-pill' }, lbl('countries', `${alive} nations left`)))),
       h('div', { class: 'tny-bracket-body' },
-        h('div', { class: 'tny-bcol tny-bcol-heats' }, h('div', { class: 'tny-bcol-h' }, '🏁 Heats'), h('div', { class: 'tny-bcards' }, heatCards)),
-        h('div', { class: 'tny-bcol tny-bcol-semis' }, h('div', { class: 'tny-bcol-h' }, '⚔️ Semis'), h('div', { class: 'tny-bcards' }, semiCards)),
-        h('div', { class: 'tny-bcol tny-bcol-final' }, h('div', { class: 'tny-bcol-h' }, '👑 Finale'), h('div', { class: 'tny-bcards' }, finalCard, champCard))),
+        h('div', { class: 'tny-bcol tny-bcol-heats' }, h('div', { class: 'tny-bcol-h' }, lbl('flag-checkered', 'Heats')), h('div', { class: 'tny-bcards' }, heatCards)),
+        h('div', { class: 'tny-bcol tny-bcol-semis' }, h('div', { class: 'tny-bcol-h' }, lbl('medal', 'Semis')), h('div', { class: 'tny-bcards' }, semiCards)),
+        h('div', { class: 'tny-bcol tny-bcol-final' }, h('div', { class: 'tny-bcol-h' }, lbl('crown', 'Finale')), h('div', { class: 'tny-bcards' }, finalCard, champCard))),
       h('div', { class: 'tny-bottom tny-bottom-col' }, h('div', { class: 'tny-auto' }, bar), go));
     this.show(el);
     this.au('playMusic', 'menu');
@@ -453,13 +560,13 @@ class Tournament {
   }
 
   // ---------------------------------------------------------------- race screen
-  buildRaceScreen({ stageLabel, goalLabel, ids, cutoff, mode }) {
+  buildRaceScreen({ stageLabel, goalLabel, goalIcon, ids, cutoff, mode }) {
     const canvas = h('canvas', { class: 'tny-canvas' });
     const rows = h('div', { class: 'tny-rows' });
-    const cutLine = h('div', { class: 'tny-cut' }, h('span', null, mode === 'qualify' ? `⬆ TOP ${cutoff} GO THROUGH` : '⬇ OUT'));
+    const cutLine = h('div', { class: 'tny-cut' }, h('span', null, ic('arrow-right', 'tny-up'), `TOP ${cutoff} GO THROUGH`));
     rows.append(cutLine);
     const boardEl = h('div', { class: 'tny-board' },
-      h('div', { class: 'tny-board-h' }, h('span', { class: 'tny-live' }, '● LIVE'), ' ', stageLabel),
+      h('div', { class: 'tny-board-h' }, h('span', { class: 'tny-live' }, h('i', { class: 'tny-dot' }), 'LIVE'), h('span', { class: 'tny-board-goal' }, goalLabel)),
       rows);
     const fastBtn = h('button', { class: 'tny-icon tny-fast', 'aria-label': 'Fast forward' }, '2×');
     fastBtn.addEventListener('click', () => {
@@ -472,57 +579,62 @@ class Tournament {
     const el = h('div', { class: 'tny-race' },
       h('div', { class: 'tny-hud' },
         h('div', { class: 'tny-hud-c' },
-          h('span', { class: 'tny-pill tny-pill-sun' }, stageLabel),
-          h('span', { class: 'tny-pill tny-pill-goal' }, goalLabel)),
+          h('span', { class: 'tny-pill tny-pill-sun tny-pill-stage' }, stageLabel),
+          h('span', { class: 'tny-pill tny-pill-goal' }, goalIcon ? lbl(goalIcon, goalLabel) : goalLabel)),
         right),
       h('div', { class: 'tny-race-body' }, h('div', { class: 'tny-canvas-wrap' }, canvas), boardEl));
     this.show(el);
 
-    // leaderboard chips
+    // leaderboard chips: fixed-height rows, moved only with transforms (see renderBoard)
     const chips = new Map();
     for (const id of ids) {
       const m = this.byId.get(id);
+      const st = h('span', { class: 'tny-st' });
       const chip = h('div', { class: 'tny-chip' + (id === this.pick ? ' picked' : '') },
         h('span', { class: 'tny-pos' }, '·'),
         flagBall(m.flag, 48, 'tny-chip-ball'),
-        h('span', { class: 'tny-nm' }, m.name),
-        h('span', { class: 'tny-st' }, ''));
+        nameEl(m, 2),
+        st);
+      chip._st = st; chip._stKind = '';
       chips.set(id, chip);
       rows.append(chip);
     }
     this.board = { el: boardEl, rows, chips, cutLine, ids: ids.slice(), order: ids.slice(), cutoff, mode,
-      finished: [], fallen: [], finishedSet: new Set(), fallenSet: new Set(), lastKey: '' };
+      finished: [], fallen: [], finishedSet: new Set(), fallenSet: new Set(), lastKey: '', slot: new Map() };
     this.layoutBoard();
     return { canvas };
   }
 
   /** The game's always-visible sound/pause corner (B, #hud-corner): keep our top-right clear of it. */
   measureCorner() {
+    if (!this.root) return;
     const c = document.getElementById('hud-corner');
-    let w = 0;
-    let bottom = 0;
-    try {
-      const r = c && getComputedStyle(c).display !== 'none' ? c.getBoundingClientRect() : null;
-      if (r && r.width > 0) { w = Math.ceil(window.innerWidth - r.left) + 10; bottom = Math.ceil(r.bottom); }
-    } catch (e) { /* ignore */ }
-    if (this.root) {
-      this.root.style.setProperty('--corner-w', w + 'px');
-      this.root.style.setProperty('--corner-h', bottom + 'px');
+    let r = null;
+    try { r = c && getComputedStyle(c).display !== 'none' ? c.getBoundingClientRect() : null; } catch (e) { r = null; }
+    if (r && r.width > 0) {
+      // distance from the right edge / top edge of the screen, so paddings can use it directly
+      this.root.style.setProperty('--corner-w', Math.ceil(window.innerWidth - r.left) + 10 + 'px');
+      this.root.style.setProperty('--corner-h', Math.ceil(r.bottom) + 'px');
+    } else {
+      // no corner element: fall back to whatever :root publishes (ui.js) or 0
+      this.root.style.removeProperty('--corner-w');
+      this.root.style.removeProperty('--corner-h');
     }
   }
 
   soundButtons() {
-    if (document.getElementById('hud-corner')) return []; // the game's corner already has 🎵 / 🔊
+    if (document.getElementById('hud-corner')) return []; // the game's corner already has music / SFX
     const a = this.M.audio;
     const out = [];
     if (a && 'musicOn' in a) {
-      const mb = h('button', { class: 'tny-icon', 'aria-label': 'Music on/off' }, '🎵');
-      const sb = h('button', { class: 'tny-icon', 'aria-label': 'Sound effects on/off' }, '🔊');
+      const mb = h('button', { class: 'tny-icon', 'aria-label': 'Music on/off' }, ic('music'));
+      const sb = h('button', { class: 'tny-icon', 'aria-label': 'Sound effects on/off' }, ic('sfx'));
       const sync = () => {
         try {
           mb.classList.toggle('off', !a.musicOn);
           sb.classList.toggle('off', !a.sfxOn);
-          sb.textContent = a.sfxOn ? '🔊' : '🔇';
+          mb.replaceChildren(ic(a.musicOn ? 'music' : 'music-off'));
+          sb.replaceChildren(ic(a.sfxOn ? 'sfx' : 'sfx-off'));
         } catch (e) { /* ignore */ }
       };
       mb.addEventListener('click', () => { this.au('setMusicOn', !a.musicOn); sync(); });
@@ -535,8 +647,8 @@ class Tournament {
       out.push(mb, sb);
     } else if (this.M.fx && this.M.fx.sfx) {
       const s = this.M.fx.sfx;
-      const sb = h('button', { class: 'tny-icon', 'aria-label': 'Sound on/off' }, s.muted ? '🔇' : '🔊');
-      sb.addEventListener('click', () => { try { s.setMuted(!s.muted); sb.textContent = s.muted ? '🔇' : '🔊'; } catch (e) { /* ignore */ } });
+      const sb = h('button', { class: 'tny-icon', 'aria-label': 'Sound on/off' }, ic(s.muted ? 'sfx-off' : 'sfx'));
+      sb.addEventListener('click', () => { try { s.setMuted(!s.muted); sb.replaceChildren(ic(s.muted ? 'sfx-off' : 'sfx')); } catch (e) { /* ignore */ } });
       out.push(sb);
     }
     return out;
@@ -564,17 +676,25 @@ class Tournament {
       ch = Math.max(16, Math.min(58, Math.floor(avail / n)));
       b.rows.style.height = ch * n + 'px';
     } else {
-      cols = n <= 8 ? 4 : n <= 10 ? 5 : 7;
-      cw = b.rows.clientWidth / cols;
-      ch = Math.max(34, Math.min(56, Math.round(window.innerHeight * 0.045)));
+      // as many columns as keep a cell ≥ 64px wide (room for a flag + a 3-letter code)
+      const W = b.rows.clientWidth;
+      const opts = n <= 8 ? [4, 2] : n <= 10 ? [5, 4, 2] : [7, 5, 4];
+      cols = opts.find((c) => W / c >= 64) || opts[opts.length - 1];
+      cw = W / cols;
+      ch = Math.max(36, Math.min(56, Math.round(window.innerHeight * 0.045)));
       b.rows.style.height = ch * Math.ceil(n / cols) + 'px';
     }
     b.cw = cw; b.ch = ch; b.cols = cols;
-    b.el.classList.toggle('compact', !land && cw < 96);
+    b.el.classList.toggle('compact', !land && cw < 60);
     b.el.style.setProperty('--ch', ch + 'px');
     for (const chip of b.chips.values()) { chip.style.width = cw + 'px'; chip.style.height = ch + 'px'; }
+    fitNames(b.rows);
+    // jump (no slide) to the new layout
+    b.rows.classList.add('tny-still');
     b.lastKey = '';
     this.renderBoard(true);
+    void b.rows.offsetWidth;
+    b.rows.classList.remove('tny-still');
   }
 
   /** Current ranking: finished (in order) → racing (by progress) → fallen (latest fall first). */
@@ -614,11 +734,21 @@ class Tournament {
     if (!force && key === b.lastKey) return;
     b.lastKey = key;
     b.order = order;
+    b.lastMove = performance.now();
     const n = order.length;
+    const grid = b.cols > 1;
+    const movers = [];
     order.forEach((id, i) => {
       const chip = b.chips.get(id);
-      const x = (i % b.cols) * b.cw, y = Math.floor(i / b.cols) * b.ch;
-      chip.style.transform = `translate(${x}px, ${y}px)`;
+      // List (landscape): FLIP-style slide of fixed-size rows, transform only. Rows climbing go on top,
+      // rows dropping go underneath, so a swap never shows two rows mashed together.
+      // Grid (portrait): a slide would cut diagonally across other cells, so cells jump + pop in instead.
+      const prev = b.slot.has(id) ? b.slot.get(id) : i;
+      if (prev !== i) { chip.style.zIndex = i < prev ? '3' : '1'; if (grid && !force) movers.push(chip); }
+      else if (force) chip.style.zIndex = '2';
+      b.slot.set(id, i);
+      const x = Math.round((i % b.cols) * b.cw), y = Math.floor(i / b.cols) * b.ch;
+      chip.style.transform = `translate3d(${x}px, ${y}px, 0)`;
       chip.firstChild.textContent = String(i + 1);
       const fell = b.fallenSet.has(id), fin = b.finishedSet.has(id);
       let zone;
@@ -630,8 +760,18 @@ class Tournament {
       chip.classList.toggle('fell', fell);
       chip.classList.toggle('fin', fin);
       chip.classList.toggle('gold', i === 0 && fin);
-      chip.lastChild.textContent = fell ? '❌' : fin ? (b.mode === 'qualify' ? (i < b.cutoff ? '✅' : '🏁') : '🏁') : '';
+      const kind = fell ? 'skull' : fin ? (b.mode === 'qualify' && i < b.cutoff ? 'check-fat' : 'flag-checkered') : '';
+      if (chip._stKind !== kind) {
+        chip._stKind = kind;
+        chip._st.className = 'tny-st' + (kind ? ' st-' + kind : '');
+        chip._st.replaceChildren(...(kind ? [ic(kind)] : []));
+      }
     });
+    if (movers.length) {
+      for (const c of movers) c.classList.remove('arrive');
+      void b.rows.offsetWidth;
+      for (const c of movers) c.classList.add('arrive');
+    }
     // cut line
     if (b.mode === 'qualify' && b.cols === 1) {
       b.cutLine.style.display = '';
@@ -640,8 +780,8 @@ class Tournament {
   }
 
   /** Run one race on the race screen. Resolves with { done, race } once the race reports 'done'. */
-  async runRace({ ids, stageLabel, goalLabel, cutoff, mode, bannerText, bannerSub, minElims, round }) {
-    const { canvas } = this.buildRaceScreen({ stageLabel, goalLabel, ids, cutoff, mode });
+  async runRace({ ids, stageLabel, goalLabel, goalIcon, cutoff, mode, bannerText, bannerSub, minElims, round }) {
+    const { canvas } = this.buildRaceScreen({ stageLabel, goalLabel, goalIcon, ids, cutoff, mode });
     const { tracks, race: RaceMod } = this.M;
     if (!tracks || !RaceMod || !RaceMod.Race) throw new Error('The race engine is not ready yet (tracks.js / race.js).');
     this.raceNo++;
@@ -678,21 +818,28 @@ class Tournament {
       onEvent,
     });
     this.applySpeed();
-    this.boardTimer = setInterval(() => this.renderBoard(), 220);
+    // live re-ranking: slower than the .3s slide so rows settle between updates; the portrait grid
+    // reshuffles at most about once a second (finishes and falls still show at once via onEvent)
+    this.boardTimer = setInterval(() => {
+      const bb = this.board;
+      if (bb && bb.cols > 1 && performance.now() - (bb.lastMove || 0) < 1000) return;
+      this.renderBoard();
+    }, 350);
     if (bannerText && !this.dev.speed) await this.guard(this.fx('banner', bannerText, bannerSub));
     this.check();
     if (this.dev.speed) await this.sleep(300);
     else await this.guard(this.fx('countdown'));
     this.check();
     this.race.start();
-    this.attachPause();
+    this.attachPause(); // the corner's pause button drives this race while it runs…
     const done = await this.guard(donePromise);
+    this.detachPause(); // …and goes away as soon as it is over
     clearInterval(this.boardTimer); this.boardTimer = null;
     this.renderBoard(true);
     return done;
   }
 
-  /** Let the game's ⏸ button (B: window.__smrPause) pause our race. */
+  /** Let the game's pause button (B: window.__smrPause) pause our race. Attached on race start, detached when it is done. */
   attachPause() {
     this.detachPause();
     const P = window.__smrPause;
@@ -760,21 +907,21 @@ class Tournament {
       const row = h('div', { class: 'tny-res ' + (isIn ? 'in' : 'out') + (id === this.pick ? ' picked' : ''), style: { 'animation-delay': `${i * 45}ms` } },
         h('span', { class: 'tny-pos' + (i < 3 ? ' p' + (i + 1) : '') }, String(i + 1)),
         flagBall(m.flag, 56, 'tny-res-ball'),
-        h('span', { class: 'tny-nm' }, m.name),
-        h('span', { class: 'tny-tag2 ' + (isIn ? 'in' : 'out') }, isIn ? '✅ THROUGH' : fallen.has(id) ? '🕳️ FELL · OUT' : '❌ OUT'));
+        nameEl(m, 1),
+        h('span', { class: 'tny-tag2 ' + (isIn ? 'in' : 'out') }, isIn ? lbl('check-fat', 'THROUGH') : fallen.has(id) ? lbl('skull', 'FELL · OUT') : lbl('x', 'OUT')));
       list.append(row);
-      if (i === adv - 1) list.append(h('div', { class: 'tny-divider' }, h('span', null, '✂️ cut line')));
+      if (i === adv - 1) list.append(h('div', { class: 'tny-divider' }, h('span', null, 'cut line')));
     });
-    const go = h('button', { class: 'tny-btn tny-lime tny-lg tny-go' }, 'NEXT ▶');
+    const go = h('button', { class: 'tny-btn tny-lime tny-lg tny-go' }, lbl('play', 'NEXT', true));
     const bar = h('div', { class: 'tny-auto-fill' });
     const pickedIn = this.pick != null && group.ids.includes(this.pick) ? advanced.includes(this.pick) : null;
     const el = h('div', { class: 'tny-resscr' },
       h('div', { class: 'tny-top' },
         h('div', { class: 'tny-h1' }, bigText(`${label.toUpperCase()} RESULTS`)),
         h('div', { class: 'tny-row tny-pills' },
-          h('span', { class: 'tny-pill tny-pill-lime' }, `✅ ${adv} go through`),
-          h('span', { class: 'tny-pill tny-pill-pink' }, `❌ ${ranking.length - adv} out`),
-          pickedIn === null ? null : h('span', { class: 'tny-pill tny-pill-sun' }, pickedIn ? `⭐ ${this.byId.get(this.pick).name} made it!` : `⭐ ${this.byId.get(this.pick).name} is out…`))),
+          h('span', { class: 'tny-pill tny-pill-lime' }, lbl('check-fat', `${adv} go through`)),
+          h('span', { class: 'tny-pill tny-pill-pink' }, lbl('x', `${ranking.length - adv} out`)),
+          pickedIn === null ? null : h('span', { class: 'tny-pill tny-pill-sun' }, lbl('star', pickedIn ? `${this.byId.get(this.pick).name} made it!` : `${this.byId.get(this.pick).name} is out…`)))),
       h('div', { class: 'tny-panel' }, list),
       h('div', { class: 'tny-bottom tny-bottom-col' }, h('div', { class: 'tny-auto' }, bar), go));
     this.show(el);
@@ -788,13 +935,13 @@ class Tournament {
     this.final.ids.forEach((id, i) => {
       const m = this.byId.get(id);
       grid.append(h('div', { class: 'tny-finalist' + (id === this.pick ? ' picked' : ''), style: { 'animation-delay': `${i * 90}ms` } },
-        flagBall(m.flag, 140, 'tny-fin-ball'), h('span', { class: 'tny-nm' }, m.name)));
+        flagBall(m.flag, 140, 'tny-fin-ball'), nameEl(m, 2)));
     });
-    const go = h('button', { class: 'tny-btn tny-sun tny-xl tny-go' }, "LET'S GO! ▶");
+    const go = h('button', { class: 'tny-btn tny-sun tny-xl tny-go' }, lbl('play', "LET'S GO!", true));
     const bar = h('div', { class: 'tny-auto-fill' });
     const el = h('div', { class: 'tny-finintro' },
       h('div', { class: 'tny-top' },
-        h('div', { class: 'tny-crown' }, '👑'),
+        h('div', { class: 'tny-crown' }, ic('crown', 'tny-deco tny-gold-ic')),
         h('div', { class: 'tny-h1 tny-huge' }, bigText('GRAND FINALE', 'tny-gold')),
         h('div', { class: 'tny-row tny-pills' }, h('span', { class: 'tny-pill tny-pill-sun' }, `${this.final.ids.length} nations · last place is OUT every race · until ONE is left!`))),
       h('div', { class: 'tny-panel tny-panel-clear' }, grid),
@@ -842,7 +989,7 @@ class Tournament {
       this.au('setIntensity', Math.min(1, 0.55 + (8 - n) * 0.07));
       const done = await this.runRace({
         ids: state.alive.slice(), stageLabel: `FINALE · ROUND ${round}`,
-        goalLabel: n === 2 ? '🏆 WINNER TAKES ALL' : 'LAST PLACE IS OUT', cutoff: n - 1, mode: 'elim',
+        goalLabel: n === 2 ? 'WINNER TAKES ALL' : 'LAST PLACE IS OUT', goalIcon: n === 2 ? 'trophy' : 'skull', cutoff: n - 1, mode: 'elim',
         bannerText: n === 2 ? 'THE FINAL RACE!' : `FINALE ROUND ${round}`, bannerSub: n === 2 ? 'winner takes the trophy!' : `${n} nations left`,
         minElims: min, round,
       });
@@ -877,23 +1024,23 @@ class Tournament {
     res.eliminated.forEach((id, i) => {
       const m = this.byId.get(id);
       outRow.append(h('div', { class: 'tny-outcell', style: { 'animation-delay': `${i * 120}ms` } },
-        h('div', { class: 'tny-outball' }, flagBall(m.flag, 120, 'tny-fin-ball'), h('span', { class: 'tny-x' }, '✖')),
-        h('span', { class: 'tny-nm' }, m.name),
-        h('span', { class: 'tny-tag2 out' }, res.fallen.includes(id) ? '🕳️ FELL' : '🐢 LAST')));
+        h('div', { class: 'tny-outball' }, flagBall(m.flag, 120, 'tny-fin-ball'), h('span', { class: 'tny-x', 'aria-hidden': 'true' })),
+        nameEl(m, 2),
+        h('span', { class: 'tny-tag2 out' }, res.fallen.includes(id) ? lbl('skull', 'FELL') : lbl('hourglass-medium', 'LAST'))));
     });
     const left = h('div', { class: 'tny-finalists small' });
     state.alive.forEach((id, i) => {
       const m = this.byId.get(id);
       left.append(h('div', { class: 'tny-finalist' + (id === this.pick ? ' picked' : ''), style: { 'animation-delay': `${200 + i * 70}ms` } },
-        flagBall(m.flag, 100, 'tny-fin-ball'), h('span', { class: 'tny-nm' }, m.name)));
+        flagBall(m.flag, 100, 'tny-fin-ball'), nameEl(m, 2)));
     });
     const n = state.alive.length;
-    const go = h('button', { class: 'tny-btn tny-lime tny-lg tny-go' }, n === 2 ? 'FINAL RACE ▶' : 'NEXT RACE ▶');
+    const go = h('button', { class: 'tny-btn tny-lime tny-lg tny-go' }, lbl('play', n === 2 ? 'FINAL RACE' : 'NEXT RACE', true));
     const bar = h('div', { class: 'tny-auto-fill' });
     const el = h('div', { class: 'tny-finround' },
       h('div', { class: 'tny-top' },
         h('div', { class: 'tny-h1' }, bigText(`FINALE · ROUND ${round}`)),
-        h('div', { class: 'tny-row tny-pills' }, h('span', { class: 'tny-pill tny-pill-sun' }, n === 2 ? '⚡ Only 2 left: the next race decides the CHAMPION!' : `${n} nations still in`))),
+        h('div', { class: 'tny-row tny-pills' }, h('span', { class: 'tny-pill tny-pill-sun' }, n === 2 ? lbl('lightning', 'Only 2 left: the next race decides the CHAMPION!') : `${n} nations still in`))),
       h('div', { class: 'tny-panel tny-panel-clear' },
         h('div', { class: 'tny-sec-h out' }, res.eliminated.length > 1 ? `OUT (${res.eliminated.length})` : 'OUT'), outRow,
         h('div', { class: 'tny-sec-h' }, 'STILL IN'), left),
@@ -917,18 +1064,18 @@ class Tournament {
 
     const journey = (this.journey.get(champ.id) || []).map((t) => h('span', { class: 'tny-jstep' }, t));
     const podium = h('div', { class: 'tny-podium' },
-      second ? h('div', { class: 'tny-pod p2' }, flagBall(second.flag, 90, 'tny-pod-ball'), h('span', { class: 'tny-nm' }, second.name), h('span', { class: 'tny-medal' }, '🥈 2nd')) : null,
-      third ? h('div', { class: 'tny-pod p3' }, flagBall(third.flag, 90, 'tny-pod-ball'), h('span', { class: 'tny-nm' }, third.name), h('span', { class: 'tny-medal' }, '🥉 3rd')) : null);
-    const again = h('button', { class: 'tny-btn tny-lime tny-lg' }, '🔁 New tournament');
-    const home = h('button', { class: 'tny-btn tny-white tny-md' }, '🏠 Exit');
+      second ? h('div', { class: 'tny-pod p2' }, flagBall(second.flag, 90, 'tny-pod-ball'), nameEl(second, 2), h('span', { class: 'tny-medal m2' }, lbl('medal', '2nd'))) : null,
+      third ? h('div', { class: 'tny-pod p3' }, flagBall(third.flag, 90, 'tny-pod-ball'), nameEl(third, 2), h('span', { class: 'tny-medal m3' }, lbl('medal', '3rd'))) : null);
+    const again = h('button', { class: 'tny-btn tny-lime tny-lg' }, lbl('again', 'New tournament'));
+    const home = h('button', { class: 'tny-btn tny-white tny-md' }, lbl('home', 'Exit'));
     const isPick = this.pick === champ.id;
     const el = h('div', { class: 'tny-champ' },
       h('div', { class: 'tny-rays', 'aria-hidden': 'true' }),
       h('div', { class: 'tny-champ-wrap' },
-        h('div', { class: 'tny-kicker' }, '🏆 TOURNAMENT CHAMPION 🏆'),
-        h('div', { class: 'tny-champ-ball' }, flagBall(champ.flag, 360, 'tny-big-ball'), h('span', { class: 'tny-champ-crown' }, '👑')),
+        h('div', { class: 'tny-kicker' }, ic('trophy'), h('span', { class: 'tny-lbl-t' }, 'TOURNAMENT CHAMPION'), ic('trophy')),
+        h('div', { class: 'tny-champ-ball' }, flagBall(champ.flag, 360, 'tny-big-ball'), h('span', { class: 'tny-champ-crown' }, ic('crown', 'tny-deco tny-gold-ic'))),
         h('div', { class: 'tny-champ-name' }, bigText(champ.name.toUpperCase(), 'tny-gold')),
-        h('div', { class: 'tny-pill tny-pill-sun tny-champ-sub' }, isPick ? `⭐ YOUR COUNTRY WON! Beat ${TOTAL - 1} nations!` : `Beat ${TOTAL - 1} nations!`),
+        h('div', { class: 'tny-pill tny-pill-sun tny-champ-sub' }, isPick ? lbl('star', `YOUR COUNTRY WON! Beat ${TOTAL - 1} nations!`) : `Beat ${TOTAL - 1} nations!`),
         h('div', { class: 'tny-journey' }, journey),
         podium),
       h('div', { class: 'tny-bottom' }, home, again));

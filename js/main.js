@@ -453,7 +453,7 @@ async function runRound(s, reuseTrack) {
   if (!ok()) return;
   await untilUnpaused();
   if (!ok()) return;
-  // 🚦 Marbles sit lined up behind the gate until someone presses GET READY!
+  // Marbles sit lined up behind the gate until someone presses GET READY!
   const go = await waitGetReady(isFinal ? 'The FINAL race!' : cheer ? 'Go ' + cheer.name + '!' : 'Tap when everyone is ready!');
   if (!ok() || !go) return;
   await safe(() => M.fx.countdown(), 6000);
@@ -661,8 +661,23 @@ async function loadAudio() {
   }
 }
 
+/** Contract (Fonts): canvas text and cached sprites must never fall back, so wait for both families
+ *  before anything draws or caches. Capped so a missing font file can never block the game. */
+function fontsReady(maxMs = 3000) {
+  const f = document.fonts;
+  if (!f) return Promise.resolve();
+  const loads = Promise.all([
+    f.ready,
+    f.load('40px "Lilita One"'),
+    f.load('800 20px Nunito'),
+    f.load('900 20px Nunito'),
+  ]).then(() => f.ready).catch((e) => console.warn('[main] font load failed', e));
+  return Promise.race([loads, new Promise((r) => setTimeout(r, maxMs))]);
+}
+
 async function boot() {
   let audioP = loadAudio();
+  const fontsP = fontsReady();
   try {
     M = await loadModules();
   } catch (err) {
@@ -674,6 +689,7 @@ async function boot() {
   }
   audio = await audioP;
   audioP = null;
+  await fontsP;
   try { M.initSky(document.getElementById('sky')); } catch (e) { console.error(e); }
   try { M.fx.initFx(document.getElementById('fx')); } catch (e) { console.error(e); }
   try { juice = new M.Juice(); } catch (e) { console.error(e); juice = null; }
@@ -843,7 +859,7 @@ function makeStubs() {
       ctx.lineWidth = Math.max(1.5, r * 0.08); ctx.strokeStyle = '#1d2b53'; ctx.stroke();
       if (info.label) {
         ctx.translate(s.x, s.y); ctx.rotate(s.rot || 0);
-        ctx.font = Math.round(r * 1.05) + 'px system-ui'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.font = Math.round(r * 1.05) + 'px "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
         ctx.fillText(info.label, 0, r * 0.06);
       }
       ctx.restore();
@@ -923,7 +939,7 @@ function makeStubs() {
   try { muted = localStorage.getItem('smr.stub.muted') === '1'; } catch (e) { /* ignore */ }
   const big = (text, sub, ms, size = 14) => new Promise((res) => {
     const d = document.createElement('div');
-    d.style.cssText = 'position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;font-weight:900;color:#fff;-webkit-text-stroke:.14em #1d2b53;paint-order:stroke fill;font-size:' + size + 'vmin;transition:transform .3s,opacity .3s;transform:scale(.3);opacity:0';
+    d.style.cssText = 'position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;font-family:var(--font-display);font-weight:400;color:#fff;-webkit-text-stroke:.14em #1d2b53;paint-order:stroke fill;font-size:' + size + 'vmin;transition:transform .3s,opacity .3s;transform:scale(.3);opacity:0';
     d.textContent = text;
     if (sub) { const s = document.createElement('div'); s.textContent = sub; s.style.fontSize = '.35em'; d.append(s); }
     fxEl.append(d);

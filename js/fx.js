@@ -9,7 +9,9 @@
 // Extras (not in the contract, safe to ignore): fireworks(count), sfx.toggle()
 
 const INK = '#1d2b53';
-const FONT = 'ui-rounded, "SF Pro Rounded", "Arial Rounded MT Bold", system-ui, sans-serif';
+// Fonts (contract: Fonts): Lilita One for callouts/countdown/banners, Nunito 800–900 for small text.
+const FONT = 'var(--font-display, "Lilita One", "Arial Rounded MT Bold", system-ui, sans-serif)';
+const FONT_UI = 'var(--font-ui, "Nunito", ui-rounded, system-ui, sans-serif)';
 const PALETTE = ['#ff4f9a', '#ffd23f', '#7ce35b', '#4fc3ff', '#8a5cff', '#ff8a3d', '#ffffff'];
 const RAINBOW = ['#ff4f6d', '#ff9a3d', '#ffd23f', '#7ce35b', '#3fd0ff', '#5b7bff', '#b45cff'];
 const TAU = Math.PI * 2;
@@ -32,7 +34,7 @@ const STYLE = `
 #fx { overflow: hidden; }
 .fx-canvas, .fx-layer, .fx-flash { position: absolute; inset: 0; width: 100%; height: 100%; }
 .fx-flash { opacity: 0; background: #fff; }
-.fx-layer { display: flex; align-items: center; justify-content: center; font-family: ${FONT}; font-weight: 900; }
+.fx-layer { display: flex; align-items: center; justify-content: center; font-family: ${FONT}; font-weight: 400; }
 .fx-stack { position: absolute; left: 0; right: 0; top: 50%; display: flex; flex-direction: column; align-items: center; gap: 0.6vmin; transform: translateY(-58%); }
 .fx-t { position: relative; display: inline-block; line-height: 0.95; white-space: nowrap; letter-spacing: 0.01em; text-transform: uppercase; }
 .fx-t > span { display: block; }
@@ -63,7 +65,7 @@ const STYLE = `
 .fx-leave { animation: fx-out 0.32s ease-in both !important; }
 .fx-pulse { animation: fx-pulse 0.5s ease-in-out infinite; }
 .fx-names { display: flex; flex-wrap: wrap; justify-content: center; gap: 1.2vmin; max-width: 88vw; margin-top: 2.4vmin; }
-.fx-name { font-size: clamp(16px, 3.4vmin, 34px); color: #fff; background: ${INK}; border: 0.5vmin solid #fff; border-radius: 999px; padding: 0.5vmin 2.2vmin;
+.fx-name { font-family: ${FONT_UI}; font-weight: 900; font-size: clamp(16px, 3.4vmin, 34px); color: #fff; background: ${INK}; border: 0.5vmin solid #fff; border-radius: 999px; padding: 0.5vmin 2.2vmin;
   box-shadow: 0 0.7vmin 0 rgba(15,24,56,0.6); animation: fx-name-in 0.35s cubic-bezier(.2,1.4,.4,1) both; white-space: nowrap; }
 .fx-badge { position: relative; margin-top: 1vmin; display: grid; place-items: center; width: 30vmin; height: 30vmin; border-radius: 50%;
   background: radial-gradient(circle at 35% 30%, #fff6b0, #ffd23f 45%, #ff8a3d 100%); border: 1.4vmin solid ${INK};
@@ -715,8 +717,13 @@ export async function countdown() {
   await wait(200);
 }
 
+// UI rule: no emojis in callout/banner text (emojis are marble content only)
+const noEmoji = (str) => String(str || '').replace(/\p{Extended_Pictographic}|\p{Regional_Indicator}|\uFE0F|\u200D/gu, '').replace(/\s{2,}/g, ' ').trim();
+
 export function banner(text = '', sub = '') {
   if (!ensure()) return Promise.resolve();
+  text = noEmoji(text);
+  sub = noEmoji(sub);
   const wrap = document.createElement('div');
   wrap.className = 'fx-ribbon-wrap';
   const soft = reduced();
