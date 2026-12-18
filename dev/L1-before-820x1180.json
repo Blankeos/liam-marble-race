@@ -1,0 +1,1371 @@
+{
+ "size": "820x1180",
+ "setup": {
+  "clicks": 47,
+  "cls": 1.085,
+  "clicksWithMoves": 30,
+  "movedElements": 484,
+  "selfResized": 40,
+  "worstPx": 999,
+  "bad": [
+   {
+    "step": "solo look months",
+    "cls": 0.0892,
+    "n": 42,
+    "sample": [
+     {
+      "what": "screen-title \"Custom race\"",
+      "self": false,
+      "dx": 0,
+      "dy": 61,
+      "dw": 0,
+      "dh": 0
+     },
+     {
+      "what": "setup-row \"How to playSoloTeams\"",
+      "self": false,
+      "dx": 0,
+      "dy": 61,
+      "dw": 0,
+      "dh": 0
+     },
+     {
+      "what": "row-label \"How to play\"",
+      "self": false,
+      "dx": 0,
+      "dy": 61,
+      "dw": 0,
+      "dh": 0
+     },
+     {
+      "what": "seg \"SoloTeams\"",
+      "self": false,
+      "dx": 0,
+      "dy": 61,
+      "dw": 0,
+      "dh": 0
+     }
+    ]
+   },
+   {
+    "step": "solo look flags",
+    "cls": 0.0892,
+    "n": 42,
+    "sample": [
+     {
+      "what": "screen-title \"Custom race\"",
+      "self": false,
+      "dx": 0,
+      "dy": -61,
+      "dw": 0,
+      "dh": 0
+     },
+     {
+      "what": "setup-row \"How to playSoloTeams\"",
+      "self": false,
+      "dx": 0,
+      "dy": -61,
+      "dw": 0,
+      "dh": 0
+     },
+     {
+      "what": "row-label \"How to play\"",
+      "self": false,
+      "dx": 0,
+      "dy": -61,
+      "dw": 0,
+      "dh": 0
+     },
+     {
+      "what": "seg \"SoloTeams\"",
+      "self": false,
+      "dx": 0,
+      "dy": -61,
+      "dw": 0,
+      "dh": 0
+     }
+    ]
+   },
+   {
+    "step": "mode teams",
+    "cls": 0.0576,
+    "n": 51,
+    "sample": [
+     {
+      "what": "screen-title \"Custom race\"",
+      "self": false,
+      "dx": 0,
+      "dy": -37,
+      "dw": 0,
+      "dh": 0
+     },
+     {
+      "what": "row-label \"How to play\"",
+      "self": false,
+      "dx": 0,
+      "dy": -37,
+      "dw": 0,
+      "dh": 0
+     },
+     {
+      "what": "opt \"Solo\"",
+      "self": false,
+      "dx": 0,
+      "dy": -37,
+      "dw": 0,
+      "dh": 0
+     },
+     {
+      "what": "setup-row \"How many marbles61015203040\"",
+      "gone": true
+     }
+    ]
+   },
+   {
+    "step": "teams +",
+    "cls": 0,
+    "n": 3,
+    "sample": [
+     {
+      "what": "step-big \"5teams\"",
+      "self": false,
+      "dx": 2,
+      "dy": 0,
+      "dw": -4,
+      "dh": 0
+     },
+     {
+      "what": "step-split \"5 teams \u00d7 8 marbles\"",
+      "self": false,
+      "dx": 6,
+      "dy": 0,
+      "dw": -11,
+      "dh": 0
+     },
+     {
+      "what": "step-dots",
+      "self": false,
+      "dx": -11,
+      "dy": 0,
+      "dw": 22,
+      "dh": 0
+     }
+    ]
+   },
+   {
+    "step": "teams +",
+    "cls": 0,
+    "n": 2,
+    "sample": [
+     {
+      "what": "step-big \"6teams\"",
+      "self": false,
+      "dx": -1,
+      "dy": 0,
+      "dw": 3,
+      "dh": 0
+     },
+     {
+      "what": "step-dots",
+      "self": false,
+      "dx": -11,
+      "dy": 0,
+      "dw": 22,
+      "dh": 0
+     }
+    ]
+   },
+   {
+    "step": "teams +",
+    "cls": 0,
+    "n": 2,
+    "sample": [
+     {
+      "what": "step-big \"7teams\"",
+      "self": false,
+      "dx": 2,
+      "dy": 0,
+      "dw": -4,
+      "dh": 0
+     },
+     {
+      "what": "step-dots",
+      "self": false,
+      "dx": -11,
+      "dy": 0,
+      "dw": 22,
+      "dh": 0
+     }
+    ]
+   },
+   {
+    "step": "teams +",
+    "cls": 0,
+    "n": 2,
+    "sample": [
+     {
+      "what": "step-big \"8teams\"",
+      "self": false,
+      "dx": -2,
+      "dy": 0,
+      "dw": 4,
+      "dh": 0
+     },
+     {
+      "what": "step-dots",
+      "self": false,
+      "dx": -11,
+      "dy": 0,
+      "dw": 22,
+      "dh": 0
+     }
+    ]
+   },
+   {
+    "step": "teams -",
+    "cls": 0,
+    "n": 2,
+    "sample": [
+     {
+      "what": "step-big \"7teams\"",
+      "self": false,
+      "dx": 2,
+      "dy": 0,
+      "dw": -4,
+      "dh": 0
+     },
+     {
+      "what": "step-dots",
+      "self": false,
+      "dx": 11,
+      "dy": 0,
+      "dw": -22,
+      "dh": 0
+     }
+    ]
+   },
+   {
+    "step": "teams -",
+    "cls": 0,
+    "n": 2,
+    "sample": [
+     {
+      "what": "step-big \"6teams\"",
+      "self": false,
+      "dx": -2,
+      "dy": 0,
+      "dw": 4,
+      "dh": 0
+     },
+     {
+      "what": "step-dots",
+      "self": false,
+      "dx": 11,
+      "dy": 0,
+      "dw": -22,
+      "dh": 0
+     }
+    ]
+   },
+   {
+    "step": "teams -",
+    "cls": 0,
+    "n": 2,
+    "sample": [
+     {
+      "what": "step-big \"5teams\"",
+      "self": false,
+      "dx": 1,
+      "dy": 0,
+      "dw": -3,
+      "dh": 0
+     },
+     {
+      "what": "step-dots",
+      "self": false,
+      "dx": 11,
+      "dy": 0,
+      "dw": -22,
+      "dh": 0
+     }
+    ]
+   },
+   {
+    "step": "teams -",
+    "cls": 0,
+    "n": 3,
+    "sample": [
+     {
+      "what": "step-big \"4teams\"",
+      "self": false,
+      "dx": -2,
+      "dy": 0,
+      "dw": 4,
+      "dh": 0
+     },
+     {
+      "what": "step-split \"4 teams \u00d7 10 marbles\"",
+      "self": false,
+      "dx": -6,
+      "dy": 0,
+      "dw": 11,
+      "dh": 0
+     },
+     {
+      "what": "step-dots",
+      "self": false,
+      "dx": 11,
+      "dy": 0,
+      "dw": -22,
+      "dh": 0
+     }
+    ]
+   },
+   {
+    "step": "teams -",
+    "cls": 0,
+    "n": 2,
+    "sample": [
+     {
+      "what": "step-big \"3teams\"",
+      "self": false,
+      "dx": 2,
+      "dy": 0,
+      "dw": -4,
+      "dh": 0
+     },
+     {
+      "what": "step-dots",
+      "self": false,
+      "dx": 11,
+      "dy": 0,
+      "dw": -22,
+      "dh": 0
+     }
+    ]
+   },
+   {
+    "step": "teams -",
+    "cls": 0,
+    "n": 1,
+    "sample": [
+     {
+      "what": "step-dots",
+      "self": false,
+      "dx": 11,
+      "dy": 0,
+      "dw": -22,
+      "dh": 0
+     }
+    ]
+   },
+   {
+    "step": "teams look months",
+    "cls": 0,
+    "n": 3,
+    "sample": [
+     {
+      "what": "step-big \"4seasons\"",
+      "self": false,
+      "dx": -13,
+      "dy": 0,
+      "dw": 26,
+      "dh": 0
+     },
+     {
+      "what": "step-split \"Winter, Spring, Summer, Autu\"",
+      "self": false,
+      "dx": -109,
+      "dy": 0,
+      "dw": 218,
+      "dh": 0
+     },
+     {
+      "what": "step-dots",
+      "self": false,
+      "dx": -22,
+      "dy": 0,
+      "dw": 44,
+      "dh": 0
+     }
+    ]
+   },
+   {
+    "step": "teams +",
+    "cls": 0,
+    "n": 3,
+    "sample": [
+     {
+      "what": "step-big \"6teams\"",
+      "self": false,
+      "dx": 11,
+      "dy": 0,
+      "dw": -23,
+      "dh": 0
+     },
+     {
+      "what": "step-split \"6 teams \u00d7 2 months\"",
+      "self": false,
+      "dx": 117,
+      "dy": 0,
+      "dw": -234,
+      "dh": 0
+     },
+     {
+      "what": "step-dots",
+      "self": false,
+      "dx": -22,
+      "dy": 0,
+      "dw": 44,
+      "dh": 0
+     }
+    ]
+   },
+   {
+    "step": "teams -",
+    "cls": 0,
+    "n": 3,
+    "sample": [
+     {
+      "what": "step-big \"4seasons\"",
+      "self": false,
+      "dx": -11,
+      "dy": 0,
+      "dw": 23,
+      "dh": 0
+     },
+     {
+      "what": "step-split \"Winter, Spring, Summer, Autu\"",
+      "self": false,
+      "dx": -117,
+      "dy": 0,
+      "dw": 234,
+      "dh": 0
+     },
+     {
+      "what": "step-dots",
+      "self": false,
+      "dx": 22,
+      "dy": 0,
+      "dw": -44,
+      "dh": 0
+     }
+    ]
+   },
+   {
+    "step": "teams look states",
+    "cls": 0.0005,
+    "n": 2,
+    "sample": [
+     {
+      "what": "step-big \"4regions\"",
+      "self": false,
+      "dx": 3,
+      "dy": 0,
+      "dw": -6,
+      "dh": 0
+     },
+     {
+      "what": "step-split \"Northeast, Midwest, South, W\"",
+      "self": false,
+      "dx": 55,
+      "dy": 0,
+      "dw": -109,
+      "dh": 0
+     }
+    ]
+   },
+   {
+    "step": "teams +",
+    "cls": 0,
+    "n": 3,
+    "sample": [
+     {
+      "what": "step-big \"5teams\"",
+      "self": false,
+      "dx": 10,
+      "dy": 0,
+      "dw": -20,
+      "dh": 0
+     },
+     {
+      "what": "step-split \"5 teams \u00d7 10 states\"",
+      "self": false,
+      "dx": 64,
+      "dy": 0,
+      "dw": -127,
+      "dh": 0
+     },
+     {
+      "what": "step-dots",
+      "self": false,
+      "dx": -11,
+      "dy": 0,
+      "dw": 22,
+      "dh": 0
+     }
+    ]
+   },
+   {
+    "step": "teams +",
+    "cls": 0,
+    "n": 2,
+    "sample": [
+     {
+      "what": "step-big \"10teams\"",
+      "self": false,
+      "dx": -15,
+      "dy": 0,
+      "dw": 30,
+      "dh": 0
+     },
+     {
+      "what": "step-dots",
+      "self": false,
+      "dx": -55,
+      "dy": 0,
+      "dw": 110,
+      "dh": 0
+     }
+    ]
+   },
+   {
+    "step": "teams -",
+    "cls": 0,
+    "n": 2,
+    "sample": [
+     {
+      "what": "step-big \"5teams\"",
+      "self": false,
+      "dx": 15,
+      "dy": 0,
+      "dw": -30,
+      "dh": 0
+     },
+     {
+      "what": "step-dots",
+      "self": false,
+      "dx": 55,
+      "dy": 0,
+      "dw": -110,
+      "dh": 0
+     }
+    ]
+   },
+   {
+    "step": "teams -",
+    "cls": 0,
+    "n": 3,
+    "sample": [
+     {
+      "what": "step-big \"4regions\"",
+      "self": false,
+      "dx": -10,
+      "dy": 0,
+      "dw": 20,
+      "dh": 0
+     },
+     {
+      "what": "step-split \"Northeast, Midwest, South, W\"",
+      "self": false,
+      "dx": -63,
+      "dy": 0,
+      "dw": 127,
+      "dh": 0
+     },
+     {
+      "what": "step-dots",
+      "self": false,
+      "dx": 11,
+      "dy": 0,
+      "dw": -22,
+      "dh": 0
+     }
+    ]
+   },
+   {
+    "step": "teams -",
+    "cls": 0,
+    "n": 3,
+    "sample": [
+     {
+      "what": "step-big \"2teams\"",
+      "self": false,
+      "dx": 10,
+      "dy": 0,
+      "dw": -20,
+      "dh": 0
+     },
+     {
+      "what": "step-split \"East vs West \u00d7 25 states\"",
+      "self": false,
+      "dx": 41,
+      "dy": 0,
+      "dw": -82,
+      "dh": 0
+     },
+     {
+      "what": "step-dots",
+      "self": false,
+      "dx": 22,
+      "dy": 0,
+      "dw": -44,
+      "dh": 0
+     }
+    ]
+   },
+   {
+    "step": "teams look colors",
+    "cls": 0.0001,
+    "n": 1,
+    "sample": [
+     {
+      "what": "step-split \"2 teams \u00d7 20 marbles\"",
+      "self": false,
+      "dx": 14,
+      "dy": 0,
+      "dw": -27,
+      "dh": 0
+     }
+    ]
+   },
+   {
+    "step": "mode solo",
+    "cls": 0.0576,
+    "n": 51,
+    "sample": [
+     {
+      "what": "screen-title \"Custom race\"",
+      "self": false,
+      "dx": 0,
+      "dy": 37,
+      "dw": 0,
+      "dh": 0
+     },
+     {
+      "what": "row-label \"How to play\"",
+      "self": false,
+      "dx": 0,
+      "dy": 37,
+      "dw": 0,
+      "dh": 0
+     },
+     {
+      "what": "opt \"Teams\"",
+      "self": false,
+      "dx": 0,
+      "dy": 37,
+      "dw": 0,
+      "dh": 0
+     },
+     {
+      "what": "setup-row \"How many teams2teams2 teams \"",
+      "gone": true
+     }
+    ]
+   },
+   {
+    "step": "solo look months",
+    "cls": 0.0892,
+    "n": 42,
+    "sample": [
+     {
+      "what": "screen-title \"Custom race\"",
+      "self": false,
+      "dx": 0,
+      "dy": 61,
+      "dw": 0,
+      "dh": 0
+     },
+     {
+      "what": "setup-row \"How to playSoloTeams\"",
+      "self": false,
+      "dx": 0,
+      "dy": 61,
+      "dw": 0,
+      "dh": 0
+     },
+     {
+      "what": "row-label \"How to play\"",
+      "self": false,
+      "dx": 0,
+      "dy": 61,
+      "dw": 0,
+      "dh": 0
+     },
+     {
+      "what": "seg \"SoloTeams\"",
+      "self": false,
+      "dx": 0,
+      "dy": 61,
+      "dw": 0,
+      "dh": 0
+     }
+    ]
+   },
+   {
+    "step": "mode teams (months)",
+    "cls": 0.1531,
+    "n": 42,
+    "sample": [
+     {
+      "what": "screen-title \"Custom race\"",
+      "self": false,
+      "dx": 0,
+      "dy": -98,
+      "dw": 0,
+      "dh": 0
+     },
+     {
+      "what": "row-label \"How to play\"",
+      "self": false,
+      "dx": 0,
+      "dy": -98,
+      "dw": 0,
+      "dh": 0
+     },
+     {
+      "what": "opt \"Solo\"",
+      "self": false,
+      "dx": 0,
+      "dy": -98,
+      "dw": 0,
+      "dh": 0
+     },
+     {
+      "what": "setup-row \"Marble lookColorsEmojisCount\"",
+      "self": false,
+      "dx": 0,
+      "dy": 98,
+      "dw": 0,
+      "dh": 0
+     }
+    ]
+   },
+   {
+    "step": "mode solo (months)",
+    "cls": 0.1531,
+    "n": 42,
+    "sample": [
+     {
+      "what": "screen-title \"Custom race\"",
+      "self": false,
+      "dx": 0,
+      "dy": 98,
+      "dw": 0,
+      "dh": 0
+     },
+     {
+      "what": "row-label \"How to play\"",
+      "self": false,
+      "dx": 0,
+      "dy": 98,
+      "dw": 0,
+      "dh": 0
+     },
+     {
+      "what": "opt \"Teams\"",
+      "self": false,
+      "dx": 0,
+      "dy": 98,
+      "dw": 0,
+      "dh": 0
+     },
+     {
+      "what": "setup-row \"How many teams4seasonsWinter\"",
+      "gone": true
+     }
+    ]
+   },
+   {
+    "step": "mode teams (states)",
+    "cls": 0.1531,
+    "n": 42,
+    "sample": [
+     {
+      "what": "screen-title \"Custom race\"",
+      "self": false,
+      "dx": 0,
+      "dy": -98,
+      "dw": 0,
+      "dh": 0
+     },
+     {
+      "what": "row-label \"How to play\"",
+      "self": false,
+      "dx": 0,
+      "dy": -98,
+      "dw": 0,
+      "dh": 0
+     },
+     {
+      "what": "opt \"Solo\"",
+      "self": false,
+      "dx": 0,
+      "dy": -98,
+      "dw": 0,
+      "dh": 0
+     },
+     {
+      "what": "setup-row \"Marble lookColorsEmojisCount\"",
+      "self": false,
+      "dx": 0,
+      "dy": 98,
+      "dw": 0,
+      "dh": 0
+     }
+    ]
+   },
+   {
+    "step": "mode solo (states)",
+    "cls": 0.1531,
+    "n": 42,
+    "sample": [
+     {
+      "what": "screen-title \"Custom race\"",
+      "self": false,
+      "dx": 0,
+      "dy": 98,
+      "dw": 0,
+      "dh": 0
+     },
+     {
+      "what": "row-label \"How to play\"",
+      "self": false,
+      "dx": 0,
+      "dy": 98,
+      "dw": 0,
+      "dh": 0
+     },
+     {
+      "what": "opt \"Teams\"",
+      "self": false,
+      "dx": 0,
+      "dy": 98,
+      "dw": 0,
+      "dh": 0
+     },
+     {
+      "what": "setup-row \"How many teams4regionsNorthe\"",
+      "gone": true
+     }
+    ]
+   },
+   {
+    "step": "solo look flags",
+    "cls": 0.0892,
+    "n": 42,
+    "sample": [
+     {
+      "what": "screen-title \"Custom race\"",
+      "self": false,
+      "dx": 0,
+      "dy": -61,
+      "dw": 0,
+      "dh": 0
+     },
+     {
+      "what": "setup-row \"How to playSoloTeams\"",
+      "self": false,
+      "dx": 0,
+      "dy": -61,
+      "dw": 0,
+      "dh": 0
+     },
+     {
+      "what": "row-label \"How to play\"",
+      "self": false,
+      "dx": 0,
+      "dy": -61,
+      "dw": 0,
+      "dh": 0
+     },
+     {
+      "what": "seg \"SoloTeams\"",
+      "self": false,
+      "dx": 0,
+      "dy": -61,
+      "dw": 0,
+      "dh": 0
+     }
+    ]
+   }
+  ]
+ },
+ "readyTeams4": {
+  "clicks": 13,
+  "cls": 0.0182,
+  "clicksWithMoves": 7,
+  "movedElements": 48,
+  "selfResized": 1,
+  "worstPx": 999,
+  "bad": [
+   {
+    "step": "claim card 1",
+    "cls": 0,
+    "n": 6,
+    "sample": [
+     {
+      "what": "player-btn \"1Player 1\"",
+      "self": false,
+      "dx": -14,
+      "dy": 0,
+      "dw": 27,
+      "dh": 0
+     },
+     {
+      "what": "player-btn \"2Player 2\"",
+      "self": false,
+      "dx": 14,
+      "dy": 0,
+      "dw": 0,
+      "dh": 0
+     },
+     {
+      "what": "player-btn \"3Player 3\"",
+      "self": false,
+      "dx": 14,
+      "dy": 0,
+      "dw": 0,
+      "dh": 0
+     },
+     {
+      "what": "team-name \"Team Japan\"",
+      "gone": true
+     }
+    ]
+   },
+   {
+    "step": "claim card 2",
+    "cls": 0.0182,
+    "n": 21,
+    "sample": [
+     {
+      "what": "panel \"Pick your teams! Pick a play\"",
+      "self": false,
+      "dx": 0,
+      "dy": 23,
+      "dw": 0,
+      "dh": -45
+     },
+     {
+      "what": "screen-title \"Pick your teams!\"",
+      "self": false,
+      "dx": 0,
+      "dy": 23,
+      "dw": 0,
+      "dh": 0
+     },
+     {
+      "what": "hint \"Pick a player, then tap the \"",
+      "self": false,
+      "dx": 0,
+      "dy": 23,
+      "dw": 0,
+      "dh": 0
+     },
+     {
+      "what": "players \"1Player 12Player 23Player 3\"",
+      "self": false,
+      "dx": 0,
+      "dy": 23,
+      "dw": 0,
+      "dh": 0
+     }
+    ]
+   },
+   {
+    "step": "name \"Maximilian the Great\"",
+    "cls": 0,
+    "n": 3,
+    "sample": [
+     {
+      "what": "player-btn \"1Player 1\"",
+      "self": false,
+      "dx": -21,
+      "dy": 0,
+      "dw": 0,
+      "dh": 0
+     },
+     {
+      "what": "player-btn \"2Player 2\"",
+      "self": false,
+      "dx": -21,
+      "dy": 0,
+      "dw": 0,
+      "dh": 0
+     },
+     {
+      "what": "player-btn \"3Maximilian t\"",
+      "self": false,
+      "dx": -21,
+      "dy": 0,
+      "dw": 43,
+      "dh": 0
+     }
+    ]
+   },
+   {
+    "step": "claim card 3",
+    "cls": 0,
+    "n": 6,
+    "sample": [
+     {
+      "what": "player-btn \"1Player 1\"",
+      "self": false,
+      "dx": -14,
+      "dy": 0,
+      "dw": 0,
+      "dh": 0
+     },
+     {
+      "what": "player-btn \"2Player 2\"",
+      "self": false,
+      "dx": -14,
+      "dy": 0,
+      "dw": 0,
+      "dh": 0
+     },
+     {
+      "what": "player-btn \"3Maximilian t\"",
+      "self": false,
+      "dx": -14,
+      "dy": 0,
+      "dw": 27,
+      "dh": 0
+     },
+     {
+      "what": "team-name \"Team Brazil\"",
+      "gone": true
+     }
+    ]
+   },
+   {
+    "step": "name \"Bo\"",
+    "cls": 0,
+    "n": 3,
+    "sample": [
+     {
+      "what": "player-btn \"1Player 1\"",
+      "self": false,
+      "dx": 50,
+      "dy": 0,
+      "dw": 0,
+      "dh": 0
+     },
+     {
+      "what": "player-btn \"2Player 2\"",
+      "self": false,
+      "dx": 50,
+      "dy": 0,
+      "dw": 0,
+      "dh": 0
+     },
+     {
+      "what": "player-btn \"3Bo\"",
+      "self": false,
+      "dx": 50,
+      "dy": 0,
+      "dw": -100,
+      "dh": 0
+     }
+    ]
+   },
+   {
+    "step": "steal card 1",
+    "cls": 0,
+    "n": 6,
+    "sample": [
+     {
+      "what": "player-btn \"1Player 1\"",
+      "self": false,
+      "dx": 14,
+      "dy": 0,
+      "dw": -27,
+      "dh": 0
+     },
+     {
+      "what": "player-btn \"2Player 2\"",
+      "self": false,
+      "dx": -14,
+      "dy": 0,
+      "dw": 0,
+      "dh": 0
+     },
+     {
+      "what": "player-btn \"3Bo\"",
+      "self": false,
+      "dx": -14,
+      "dy": 0,
+      "dw": 0,
+      "dh": 0
+     },
+     {
+      "what": "team-name \"Team Brazil\"",
+      "gone": true
+     }
+    ]
+   },
+   {
+    "step": "unclaim card 1",
+    "cls": 0,
+    "n": 3,
+    "sample": [
+     {
+      "what": "player-btn \"1Player 1\"",
+      "self": false,
+      "dx": 0,
+      "dy": 0,
+      "dw": 27,
+      "dh": 0
+     },
+     {
+      "what": "player-btn \"2Player 2\"",
+      "self": false,
+      "dx": 27,
+      "dy": 0,
+      "dw": 0,
+      "dh": 0
+     },
+     {
+      "what": "player-btn \"3Bo\"",
+      "self": false,
+      "dx": 27,
+      "dy": 0,
+      "dw": -27,
+      "dh": 0
+     }
+    ]
+   }
+  ]
+ },
+ "readyTeams8": {
+  "clicks": 13,
+  "cls": 0,
+  "clicksWithMoves": 6,
+  "movedElements": 29,
+  "selfResized": 0,
+  "worstPx": 999,
+  "bad": [
+   {
+    "step": "claim card 1",
+    "cls": 0,
+    "n": 6,
+    "sample": [
+     {
+      "what": "player-btn \"1Player 1\"",
+      "self": false,
+      "dx": 14,
+      "dy": 0,
+      "dw": -27,
+      "dh": 0
+     },
+     {
+      "what": "player-btn \"2Player 2\"",
+      "self": false,
+      "dx": -14,
+      "dy": 0,
+      "dw": 0,
+      "dh": 0
+     },
+     {
+      "what": "player-btn \"3Bo\"",
+      "self": false,
+      "dx": -14,
+      "dy": 0,
+      "dw": 0,
+      "dh": 0
+     },
+     {
+      "what": "team-name \"Red Rockets\"",
+      "gone": true
+     }
+    ]
+   },
+   {
+    "step": "claim card 2",
+    "cls": 0,
+    "n": 2,
+    "sample": [
+     {
+      "what": "player-btn \"1Player 1\"",
+      "self": false,
+      "dx": 0,
+      "dy": 0,
+      "dw": 27,
+      "dh": 0
+     },
+     {
+      "what": "player-btn \"2Player 2\"",
+      "self": false,
+      "dx": 27,
+      "dy": 0,
+      "dw": -27,
+      "dh": 0
+     }
+    ]
+   },
+   {
+    "step": "name \"Maximilian the Great\"",
+    "cls": 0,
+    "n": 3,
+    "sample": [
+     {
+      "what": "player-btn \"1Player 1\"",
+      "self": false,
+      "dx": -21,
+      "dy": 0,
+      "dw": 0,
+      "dh": 0
+     },
+     {
+      "what": "player-btn \"2Maximilian t\"",
+      "self": false,
+      "dx": -21,
+      "dy": 0,
+      "dw": 43,
+      "dh": 0
+     },
+     {
+      "what": "player-btn \"3Bo\"",
+      "self": false,
+      "dx": 21,
+      "dy": 0,
+      "dw": 0,
+      "dh": 0
+     }
+    ]
+   },
+   {
+    "step": "claim card 3",
+    "cls": 0,
+    "n": 6,
+    "sample": [
+     {
+      "what": "player-btn \"1Player 1\"",
+      "self": false,
+      "dx": -14,
+      "dy": 0,
+      "dw": 0,
+      "dh": 0
+     },
+     {
+      "what": "player-btn \"2Maximilian t\"",
+      "self": false,
+      "dx": -14,
+      "dy": 0,
+      "dw": 27,
+      "dh": 0
+     },
+     {
+      "what": "player-btn \"3Bo\"",
+      "self": false,
+      "dx": 14,
+      "dy": 0,
+      "dw": 0,
+      "dh": 0
+     },
+     {
+      "what": "team-name \"Green Dinos\"",
+      "gone": true
+     }
+    ]
+   },
+   {
+    "step": "steal card 1",
+    "cls": 0,
+    "n": 6,
+    "sample": [
+     {
+      "what": "player-btn \"1Player 1\"",
+      "self": false,
+      "dx": -14,
+      "dy": 0,
+      "dw": 0,
+      "dh": 0
+     },
+     {
+      "what": "player-btn \"2Maximilian t\"",
+      "self": false,
+      "dx": -14,
+      "dy": 0,
+      "dw": 0,
+      "dh": 0
+     },
+     {
+      "what": "player-btn \"3Bo\"",
+      "self": false,
+      "dx": -14,
+      "dy": 0,
+      "dw": 27,
+      "dh": 0
+     },
+     {
+      "what": "team-name \"Red Rockets\"",
+      "gone": true
+     }
+    ]
+   },
+   {
+    "step": "unclaim card 1",
+    "cls": 0,
+    "n": 6,
+    "sample": [
+     {
+      "what": "player-btn \"1Player 1\"",
+      "self": false,
+      "dx": 14,
+      "dy": 0,
+      "dw": 0,
+      "dh": 0
+     },
+     {
+      "what": "player-btn \"2Maximilian t\"",
+      "self": false,
+      "dx": 14,
+      "dy": 0,
+      "dw": 0,
+      "dh": 0
+     },
+     {
+      "what": "player-btn \"3Bo\"",
+      "self": false,
+      "dx": 14,
+      "dy": 0,
+      "dw": -27,
+      "dh": 0
+     },
+     {
+      "what": "team-name \"Red Rockets\"",
+      "gone": true
+     }
+    ]
+   }
+  ]
+ },
+ "readySolo": {
+  "clicks": 4,
+  "cls": 0,
+  "clicksWithMoves": 1,
+  "movedElements": 1,
+  "selfResized": 4,
+  "worstPx": 9,
+  "bad": [
+   {
+    "step": "cheer chip 6",
+    "cls": 0,
+    "n": 1,
+    "sample": [
+     {
+      "what": "chip \"Alabama\"",
+      "self": false,
+      "dx": 4,
+      "dy": 4,
+      "dw": -9,
+      "dh": -7
+     }
+    ]
+   }
+  ]
+ }
+}

@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>L2 — Tournament worst-case names</title>
+<link rel="stylesheet" href="../css/fonts.css">
+<link rel="stylesheet" href="../css/style.css">
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: linear-gradient(#4fc3ff, #bfe9ff); }
+  #sky { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 0; }
+  #app { position: fixed; inset: 0; z-index: 1; }
+  #fx { position: fixed; inset: 0; z-index: 10; pointer-events: none; }
+  .dev-done { position: fixed; inset: 0; display: grid; place-items: center; font: 900 28px ui-rounded, system-ui, sans-serif; color: #1d2b53; }
+  .dev-pause { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; background: rgba(15,24,56,.55); }
+</style>
+</head>
+<body>
+<!--
+  Options:
+    ?fast            races at 4× (dev only), shorter waits, no banners/countdown
+    ?skip=semis      simulate the heats      (also: finale, champion)
+    ?hold            no auto-continue (screens wait for a tap) — handy for screenshots
+    ?nocorner        no mock of the game's corner controls (#hud-corner + window.__smrPause)
+-->
+<canvas id="sky"></canvas>
+<div id="app"><section class="screen" id="screen-start"></section></div>
+<div id="fx"></div>
+<!-- mock of the game's always-visible corner (index.html #hud-corner, ui.js setCorner/measureCorner, main.js __smrPause) -->
+<div class="hud-corner" id="hud-corner">
+  <button class="btn-icon corner-btn race-only" data-action="pause" aria-label="Pause" hidden><span class="ic" data-icon="pause"></span></button>
+  <button class="btn-icon corner-btn snd" data-action="music" aria-label="Music on/off"><span class="ic" data-icon="music"></span></button>
+  <button class="btn-icon corner-btn snd" data-action="sfx" aria-label="Sound effects on/off"><span class="ic" data-icon="sfx"></span></button>
+</div>
+<script type="module">
+  const q0 = new URLSearchParams(location.search);
+  const corner = document.getElementById('hud-corner');
+  if (q0.has('nocorner')) corner.remove();
+  else {
+    const { icon } = await import('../js/icons.js');
+    for (const s of corner.querySelectorAll('.ic')) s.innerHTML = icon(s.dataset.icon);
+    const measure = () => {
+      const r = corner.getBoundingClientRect();
+      document.documentElement.style.setProperty('--corner-w', Math.ceil(r.width) + 'px');
+      document.documentElement.style.setProperty('--corner-h', Math.ceil(r.height) + 'px');
+    };
+    const pauseBtn = corner.querySelector('[data-action="pause"]');
+    let target = null, overlay = null;
+    window.__pauseLog = [];
+    const show = (on) => { pauseBtn.hidden = !on; corner.classList.toggle('in-race', on); measure(); };
+    window.__smrPause = {
+      pause() {
+        if (!target || overlay) return;
+        target.pause(); window.__pauseLog.push('pause');
+        overlay = document.createElement('div');
+        overlay.className = 'dev-pause';
+        overlay.innerHTML = '<button class="btn btn-lime btn-lg">Resume</button>';
+        overlay.querySelector('button').onclick = () => window.__smrPause.resume();
+        document.body.append(overlay);
+      },
+      resume() { if (!overlay) return; overlay.remove(); overlay = null; if (target) { target.resume(); window.__pauseLog.push('resume'); } },
+      attach(t) { target = t; window.__pauseLog.push('attach'); show(true); return () => window.__smrPause.detach(t); },
+      detach(t) {
+        if (t && t !== target) return;
+        if (overlay) { overlay.remove(); overlay = null; }
+        target = null; window.__pauseLog.push('detach'); show(false);
+      },
+      get paused() { return !!overlay; },
+    };
+    pauseBtn.onclick = () => window.__smrPause.pause();
+    show(false);
+    addEventListener('resize', measure);
+  }
+</script>
+<script type="module">
+  const q = new URLSearchParams(location.search);
+  const dev = {};
+  if (q.has('fast')) { dev.speed = +(q.get('fast') || 4) || 4; dev.quick = true; }
+  if (q.get('skip')) dev.skipTo = q.get('skip');
+  if (q.has('hold')) dev.noAuto = true;
+  try { const sky = await import('../js/sky.js'); sky.initSky(document.getElementById('sky')); sky.setSkyMood('day', 0); } catch (e) { console.warn('sky missing', e); }
+  try { const fx = await import('../js/fx.js'); fx.initFx(document.getElementById('fx')); } catch (e) { console.warn('fx missing', e); }
+  // L2: ?long renames every country to a long worst-case name (so every screen shows them).
+  if (q.has('long')) {
+    const { COUNTRIES } = await import('../js/flags.js');
+    const LONG = ['United Arab Emirates', 'Trinidad & Tobago', 'Bosnia & Herzegovina', 'Central African Republic', 'United Kingdom',
+      'Papua New Guinea', 'South Africa', 'Saudi Arabia', 'Liechtenstein', 'Equatorial Guinea'];
+    COUNTRIES.forEach((c, i) => { c.name = LONG[i % LONG.length]; });
+  }
+  const { startTournament } = await import('../js/tournament.js');
+  window.__tny = startTournament({
+    app: document.getElementById('app'),
+    dev,
+    onExit() {
+      const d = document.createElement('div');
+      d.className = 'dev-done';
+      d.innerHTML = 'Exited the tournament. <button onclick="location.reload()">Again</button>';
+      document.body.append(d);
+    },
+  });
+</script>
+</body>
+</html>

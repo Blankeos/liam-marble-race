@@ -479,8 +479,14 @@ class Tournament {
     const pickTxt = h('span', { class: 'tny-lbl-t' }, 'Tap a flag to cheer for it!');
     const pickLbl = h('div', { class: 'tny-pick-lbl' }, ic('star'), pickTxt);
     const cells = new Map();
-    const titleTop = h('span');
-    const tag = h('div', { class: 'tny-tag' });
+    // Layout-stable labels: both fields' title and tag are stacked in one grid cell (only the active one is
+    // visible), so switching Countries <-> US States never changes their size and nothing below them moves.
+    const swapOpts = {
+      countries: [bigText('COUNTRIES'), h('span', null, `${Math.min(TOTAL, COUNTRIES.length)} nations · 1 champion`)],
+      states: [bigText('US STATES'), h('span', null, `${STATES.length} states · 1 champion`)],
+    };
+    const titleTop = h('span', { class: 'tny-swap' }, swapOpts.countries[0], swapOpts.states[0]);
+    const tag = h('div', { class: 'tny-tag tny-swap' }, swapOpts.countries[1], swapOpts.states[1]);
     // Field picker: Countries (default) or US States
     const fieldBtns = [['countries', 'Countries', 'countries'], ['states', 'US States', 'states']].map(([id, text, icn]) => {
       const b = h('button', { class: 'tny-field-btn' + (this.field === id ? ' on' : ''), 'aria-pressed': String(this.field === id) }, lbl(icn, text));
@@ -499,16 +505,27 @@ class Tournament {
       return [id, b];
     });
     const fieldMap = new Map(fieldBtns);
+    // Reserve the grid's height for the bigger field (every cell has the same height: 2 name lines are
+    // always reserved), so switching fields keeps the scroll area the same size.
+    const most = Math.max(Math.min(TOTAL, COUNTRIES.length), STATES.length);
+    const reserveGrid = () => {
+      const first = grid.firstElementChild;
+      if (!first || !grid.isConnected) return;
+      const cs = getComputedStyle(grid);
+      const cols = cs.gridTemplateColumns.split(' ').filter(Boolean).length || 1;
+      const rows = Math.ceil(most / cols);
+      const rowH = parseFloat(cs.gridTemplateRows) || first.offsetHeight; // exact (fractional) track size
+      grid.style.minHeight = Math.ceil(rows * rowH + (rows - 1) * (parseFloat(cs.rowGap) || 0)) + 'px';
+    };
     const fill = () => {
-      titleTop.textContent = '';
-      titleTop.append(bigText(this.field === 'states' ? 'US STATES' : 'COUNTRIES'));
-      tag.textContent = `${this.total} ${this.noun} · 1 champion`;
+      for (const k in swapOpts) for (const el of swapOpts[k]) el.classList.toggle('on', k === this.field);
       grid.textContent = '';
       cells.clear();
       pickTxt.textContent = 'Tap a flag to cheer for it!';
       pickLbl.classList.remove('on');
       for (const m of this.marbles.slice().sort((a, b) => a.name.localeCompare(b.name))) addCell(m);
       try { fitNames(grid); } catch (e) { /* optional */ }
+      reserveGrid();
     };
     const addCell = (m) => {
       const cell = h('button', { class: 'tny-flagcell', 'aria-label': m.name },
@@ -539,7 +556,9 @@ class Tournament {
       h('div', { class: 'tny-intro-body' }, grid),
       h('div', { class: 'tny-bottom' }, go));
     this.show(el);
-    await this.waitNext(go, 0);
+    reserveGrid();
+    window.addEventListener('resize', reserveGrid);
+    try { await this.waitNext(go, 0); } finally { window.removeEventListener('resize', reserveGrid); }
     this.au('unlock');
     try { this.M.fx && this.M.fx.sfx && this.M.fx.sfx.unlock(); } catch (e) { /* optional */ }
   }
@@ -976,7 +995,7 @@ class Tournament {
       const row = h('div', { class: 'tny-res ' + (isIn ? 'in' : 'out') + (id === this.pick ? ' picked' : ''), style: { 'animation-delay': `${i * 45}ms` } },
         h('span', { class: 'tny-pos' + (i < 3 ? ' p' + (i + 1) : '') }, String(i + 1)),
         flagBall(m.flag, 56, 'tny-res-ball'),
-        nameEl(m, 1),
+        nameEl(m, 2),
         h('span', { class: 'tny-tag2 ' + (isIn ? 'in' : 'out') }, isIn ? lbl('check-fat', 'THROUGH') : fallen.has(id) ? lbl('skull', 'FELL · OUT') : lbl('x', 'OUT')));
       list.append(row);
       if (i === adv - 1) list.append(h('div', { class: 'tny-divider' }, h('span', null, 'cut line')));

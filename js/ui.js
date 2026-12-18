@@ -203,96 +203,138 @@ export function renderStart() {
 export function renderSetup(cfg, themes, onChange, customs = []) {
   const root = $('setup-rows');
   root.textContent = '';
-  const rows = [
-    { key: 'mode', label: 'How to play', opts: [{ id: 'solo', label: 'Solo' }, { id: 'teams', label: 'Teams' }] },
-    { key: 'teamCount', label: 'How many teams', show: (c) => c.mode === 'teams', stepper: true },
-    { key: 'soloCount', label: 'How many marbles', num: true, show: (c) => c.mode === 'solo' && !FIXED_LOOKS[c.look], opts: SOLO_COUNTS.map((n) => ({ id: n, label: String(n) })) },
-    { key: 'look', label: 'Marble look', opts: LOOKS },
-    { key: 'theme', label: 'Where to play', opts: Object.values(themes).map((t) => ({ id: t.id, label: t.name, emoji: t.emoji })) },
-    customs.length ? { key: 'theme', label: 'My tracks', tracks: true, opts: customs.map((d) => ({ id: 'custom:' + d.id, label: d.name || 'My track', doc: d })) } : null,
-  ];
   const clampTeams = (n, dir = 0) => validTeamCount(cfg, n, dir);
   cfg.teamCount = clampTeams(cfg.teamCount);
-  const rowEls = [];
+  const groups = [];   // { key, btns } option groups kept in sync with cfg
+  const syncs = [];    // extra sync functions (stepper, count pane)
   const refresh = () => {
-    for (const { row, el, btns, sync } of rowEls) {
-      el.hidden = row.show ? !row.show(cfg) : false;
-      if (sync) { sync(); continue; }
+    for (const { key, btns } of groups) {
       for (const b of btns) {
-        const on = b.dataset.val === String(cfg[row.key]);
+        const on = b.dataset.val === String(cfg[key]);
         b.classList.toggle('on', on);
         b.setAttribute('aria-pressed', on ? 'true' : 'false');
       }
     }
+    for (const f of syncs) f();
   };
-  for (const row of rows) {
-    if (!row) continue;
-    if (row.stepper) {
-      const { el, sync } = teamStepper(cfg, (n) => {
-        n = clampTeams(n, Math.sign(n - cfg.teamCount));
-        if (cfg.teamCount === n) return;
-        uisfx.step(Math.sign(n - cfg.teamCount), n);
-        cfg.teamCount = n;
-        refresh();
-        onChange(cfg);
-      });
-      const rowEl = h('div', { class: 'setup-row' }, h('div', { class: 'row-label', text: row.label }), el);
-      rowEls.push({ row, el: rowEl, btns: [], sync });
-      root.append(rowEl);
-      continue;
-    }
-    if (row.tracks) {
-      const btns = row.opts.map((o) => h('button', {
-        class: 'opt track-opt',
-        'data-val': String(o.id),
-        'aria-label': o.label,
-        onclick: () => {
-          if (cfg[row.key] === o.id) return;
-          uisfx.toggle(true);
-          cfg[row.key] = o.id;
-          refresh();
-          onChange(cfg);
-        },
-      }, trackThumb(o.doc, themes), h('span', { class: 'track-name', text: o.label })));
-      const strip = h('div', { class: 'seg seg-tracks' }, btns);
-      const el = h('div', { class: 'setup-row row-wide' }, h('div', { class: 'row-label', text: row.label }), strip);
-      rowEls.push({ row, el, btns });
-      root.append(el);
-      // bring the picked course into view
-      const on = btns.find((b) => b.dataset.val === String(cfg[row.key]));
-      if (on) requestAnimationFrame(() => { strip.scrollLeft = Math.max(0, on.offsetLeft - strip.offsetLeft - 8); });
-      continue;
-    }
-    const btns = row.opts.map((o) => h('button', {
-      class: 'opt' + (row.num ? ' num' : ''),
+  const pick = (key, id) => {
+    if (cfg[key] === id) return;
+    uisfx.toggle(true);
+    cfg[key] = id;
+    // Months / US States split a fixed field, so teams default to seasons / regions (4)
+    if (key === 'look' && FIXED_LOOKS[id]) cfg.teamCount = FIXED_LOOKS[id].def;
+    else if (key === 'look') cfg.teamCount = validTeamCount(cfg, cfg.teamCount);
+    refresh();
+    onChange(cfg);
+  };
+  const optRow = (key, label, opts, { num = false, cls = '' } = {}) => {
+    const btns = opts.map((o) => h('button', {
+      class: 'opt' + (num ? ' num' : ''),
       'data-val': String(o.id),
-      onclick: () => {
-        if (cfg[row.key] === o.id) return;
-        uisfx.toggle(true);
-        cfg[row.key] = o.id;
-        // Months: 12 marbles split evenly, so teams default to the 4 seasons
-        // Months / US States split a fixed field, so teams default to seasons / regions (4)
-        if (row.key === 'look' && FIXED_LOOKS[o.id]) cfg.teamCount = FIXED_LOOKS[o.id].def;
-        else if (row.key === 'look') cfg.teamCount = validTeamCount(cfg, cfg.teamCount);
-        refresh();
-        onChange(cfg);
-      },
-    }, row.num ? null : h('span', { class: 'opt-emoji' }, ic(OPT_ICON[o.id] || String(o.id))), h('span', { text: o.label })));
-    const el = h('div', { class: 'setup-row' }, h('div', { class: 'row-label', text: row.label }), h('div', { class: 'seg' }, btns));
-    rowEls.push({ row, el, btns });
-    root.append(el);
-  }
+      'aria-pressed': 'false',
+      onclick: () => pick(key, o.id),
+    }, num ? null : h('span', { class: 'opt-emoji' }, ic(OPT_ICON[o.id] || String(o.id))), h('span', { class: 'opt-label', text: o.label })));
+    groups.push({ key, btns });
+    return { btns, seg: h('div', { class: 'seg' + (cls ? ' ' + cls : '') }, btns), label: h('div', { class: 'row-label', text: label }) };
+  };
+
+  // 1. Solo / Teams
+  const mode = optRow('mode', 'How to play', [{ id: 'solo', label: 'Solo' }, { id: 'teams', label: 'Teams' }], { cls: 'seg-mode' });
+  root.append(h('div', { class: 'setup-row', 'data-row': 'mode' }, mode.label, mode.seg));
+
+  // 2. "How many": the solo marble count and the team stepper share ONE fixed slot (stacked in a grid
+  //    cell, crossfaded), so switching Solo/Teams never moves the rows below. Months / US States keep
+  //    the count buttons in place but dimmed, with a short reason on top.
+  const count = optRow('soloCount', 'How many marbles', SOLO_COUNTS.map((n) => ({ id: n, label: String(n) })), { num: true, cls: 'seg-count' });
+  const note = h('div', { class: 'row-note', 'aria-live': 'polite', text: FIXED_LOOKS.months.count + ' marbles in Months' });
+  const cnum = h('span', { class: 'step-num' });
+  const cword = h('span', { class: 'step-word' });
+  const cbig = h('div', { class: 'step-big' }, cnum, cword);
+  const soloPane = h('div', { class: 'swap-pane pane-solo count-card' }, cbig, h('div', { class: 'count-opts' }, count.seg, note));
+  let lastCount = null;
+  const stepper = teamStepper(cfg, (n) => {
+    n = clampTeams(n, Math.sign(n - cfg.teamCount));
+    if (cfg.teamCount === n) return;
+    uisfx.step(Math.sign(n - cfg.teamCount), n);
+    cfg.teamCount = n;
+    refresh();
+    onChange(cfg);
+  });
+  const teamPane = h('div', { class: 'swap-pane pane-teams' }, stepper.el);
+  const lblSolo = h('span', { class: 'swap-pane', text: 'How many marbles' });
+  const lblTeams = h('span', { class: 'swap-pane', text: 'How many teams' });
+  const countRow = h('div', { class: 'setup-row', 'data-row': 'count' },
+    h('div', { class: 'row-label swap' }, lblSolo, lblTeams),
+    h('div', { class: 'swap' }, soloPane, teamPane));
+  root.append(countRow);
+  syncs.push(() => {
+    const teams = cfg.mode === 'teams';
+    const fx = FIXED_LOOKS[cfg.look];
+    const lookName = (LOOKS.find((l) => l.id === cfg.look) || {}).label || '';
+    for (const [el, on] of [[soloPane, !teams], [lblSolo, !teams], [teamPane, teams], [lblTeams, teams]]) {
+      el.classList.toggle('on', on);
+      el.setAttribute('aria-hidden', on ? 'false' : 'true');
+      el.inert = !on;
+    }
+    soloPane.classList.toggle('fixed', !!fx);
+    for (const b of count.btns) b.disabled = !!fx;
+    if (fx) note.textContent = fx.count + ' marbles in ' + lookName;   // kept (hidden) otherwise: same box
+    const c = fx ? fx.count : cfg.soloCount;
+    cnum.textContent = String(c);
+    cword.textContent = cfg.look === 'months' ? 'months' : cfg.look === 'states' ? 'states' : 'marbles';
+    if (lastCount != null && lastCount !== c && !teams) { cbig.classList.remove('bump'); void cbig.offsetWidth; cbig.classList.add('bump'); }
+    lastCount = c;
+    stepper.sync();
+  });
+
+  // 3. look, 4. where to play
+  const look = optRow('look', 'Marble look', LOOKS, { cls: 'seg-look' });
+  root.append(h('div', { class: 'setup-row', 'data-row': 'look' }, look.label, look.seg));
+  const theme = optRow('theme', 'Where to play', Object.values(themes).map((t) => ({ id: t.id, label: t.name })), { cls: 'seg-theme' });
+  root.append(h('div', { class: 'setup-row', 'data-row': 'theme' }, theme.label, theme.seg));
+
+  // 5. My tracks: always there (same height), with a "make one" tile when there are none yet
+  const tbtns = customs.map((d) => {
+    const id = 'custom:' + d.id;
+    const name = d.name || 'My track';
+    return h('button', { class: 'opt track-opt', 'data-val': id, 'aria-label': name, 'aria-pressed': 'false', onclick: () => pick('theme', id) },
+      trackThumb(d, themes), h('span', { class: 'track-name', text: name }));
+  });
+  groups.push({ key: 'theme', btns: tbtns });
+  const strip = h('div', { class: 'seg seg-tracks' }, tbtns,
+    h('button', { class: 'opt track-opt track-new', 'data-action': 'create', 'aria-label': 'Make a new track' },
+      h('span', { class: 'track-thumb track-thumb-new' }, ic('create')),
+      h('span', { class: 'track-name', text: customs.length ? 'Make another' : 'Make your own!' })));
+  const tracksRow = h('div', { class: 'setup-row row-wide', 'data-row': 'tracks' }, h('div', { class: 'row-label', text: 'My tracks' }), strip);
+  root.append(tracksRow);
+
   refresh();
+
+  // Came from Create → "Race it!" (or a course was picked before): bring the picked course into view,
+  // inside the strip and inside the scrolling panel. Scrolling only, nothing moves.
+  const on = tbtns.find((b) => b.dataset.val === String(cfg.theme));
+  if (on) {
+    requestAnimationFrame(() => {
+      strip.scrollLeft = Math.max(0, on.offsetLeft - strip.offsetLeft - 8);
+      const panel = root.closest('.panel-scroll');
+      setTimeout(() => {
+        if (!panel) return;
+        const pr = panel.getBoundingClientRect();
+        const rr = tracksRow.getBoundingClientRect();
+        if (rr.bottom > pr.bottom - 4) panel.scrollTo({ top: panel.scrollTop + rr.bottom - pr.bottom + 16, behavior: reduceMotion() ? 'auto' : 'smooth' });
+      }, 420);
+    });
+  }
 }
 
 /** Thumbnail of a custom course: the editor's saved JPEG, else a tiny sketch of the top of the course. */
 const THUMB_BG = { sky: '#bfe9ff', space: '#24145e', candy: '#ffe3f2', algodoo: '#d7dde3' };
 function trackThumb(doc, themes) {
   if (doc && typeof doc.thumb === 'string' && doc.thumb.startsWith('data:image/')) {
-    return h('img', { class: 'track-thumb', src: doc.thumb, alt: '', draggable: 'false' });
+    return h('img', { class: 'track-thumb', src: doc.thumb, alt: '', draggable: 'false', width: '64', height: '106', decoding: 'async' });
   }
   const W = 64, H = 106;
-  const c = h('canvas', { class: 'track-thumb', 'aria-hidden': 'true' });
+  const c = h('canvas', { class: 'track-thumb', 'aria-hidden': 'true', width: String(W), height: String(H) });
   const dpr = Math.min(2, window.devicePixelRatio || 1);
   c.width = W * dpr; c.height = H * dpr;
   try {
@@ -340,31 +382,39 @@ const TEAM_DOT_COLORS = ['#ff4f5e', '#3d8bff', '#3ccf4e', '#ffd23f', '#a259ff', 
 function teamStepper(cfg, set) {
   const num = h('span', { class: 'step-num' });
   const word = h('span', { class: 'step-word' });
-  const split = h('div', { class: 'step-split' });
+  const splitTxt = h('span', { class: 'step-split-txt' });
+  const split = h('div', { class: 'step-split' }, splitTxt);
   const dots = h('div', { class: 'step-dots', 'aria-hidden': 'true' });
   const minus = h('button', { class: 'step-btn', 'aria-label': 'Fewer teams', onclick: () => set(cfg.teamCount - 1) }, h('span', { class: 'step-sign step-minus' }));
   const plus = h('button', { class: 'step-btn', 'aria-label': 'More teams', onclick: () => set(cfg.teamCount + 1) }, h('span', { class: 'step-sign step-plus' }));
   const mid = h('div', { class: 'step-mid', 'aria-live': 'polite' }, h('div', { class: 'step-big' }, num, word), split, dots);
   const el = h('div', { class: 'stepper' }, minus, mid, plus);
   let last = null;
+  let lastKey = '';
   const sync = () => {
     const n = cfg.teamCount;
+    // the number and the word sit in fixed-width boxes (css), so "4 seasons" → "6 teams" doesn't reflow
     num.textContent = String(n);
     word.textContent = n === 1 ? 'team' : 'teams';
     const months = cfg.look === 'months', states = cfg.look === 'states';
     const mt = months ? monthTeams(n) : states ? stateTeams(n) : null;
     if (months) word.textContent = n === 4 ? 'seasons' : 'teams';
     if (states) word.textContent = n === 4 ? 'regions' : 'teams';
-    split.textContent = months
-      ? (n === 4 ? 'Winter, Spring, Summer, Autumn × 3 months' : n + ' teams × ' + teamSizeFor(cfg, n) + ' months')
+    // at most 2 lines (css clamps it), in a box that always reserves 2 lines
+    splitTxt.textContent = months
+      ? (n === 4 ? 'Winter, Spring, Summer, Autumn' : n + ' teams × ' + teamSizeFor(cfg, n) + ' months')
       : states
         ? (n === 4 ? 'Northeast, Midwest, South, West' : n === 2 ? 'East vs West × 25 states' : n + ' teams × ' + teamSizeFor(cfg, n) + ' states')
         : n + ' teams × ' + teamSizeFor(cfg, n) + ' marbles';
     const [lo, hi] = teamCountRange(cfg);
     minus.disabled = n <= lo;
     plus.disabled = n >= hi;
-    dots.textContent = '';
-    for (let i = 0; i < n; i++) dots.append(h('i', { style: { '--tc': mt ? mt[i].color : TEAM_DOT_COLORS[i % TEAM_DOT_COLORS.length], '--i': i } }));
+    const key = n + ':' + cfg.look;
+    if (key !== lastKey) {   // only rebuild (and pop) the dots when they actually change
+      lastKey = key;
+      dots.textContent = '';
+      for (let i = 0; i < n; i++) dots.append(h('i', { style: { '--tc': mt ? mt[i].color : TEAM_DOT_COLORS[i % TEAM_DOT_COLORS.length], '--i': i } }));
+    }
     if (last != null && last !== n) { mid.classList.remove('bump'); void mid.offsetWidth; mid.classList.add('bump'); }
     last = n;
   };
@@ -394,7 +444,11 @@ export function renderReady({ cfg, marbles, teams }, ready, onChange) {
         if (ready.cheer == null) uisfx.toggle(false); else uisfx.select();
         sync();
         onChange(ready);
-      } }, marbleEl(m, chipSize, { pad: 4 }), h('span', { class: 'chip-name', text: m.name }));
+      } }, marbleEl(m, chipSize, { pad: 4 }), h('span', {
+        // one long word ("Massachusetts") gets a smaller size instead of breaking mid-word
+        class: 'chip-name' + (Math.max(...String(m.name || '').split(/\s+/).map((w) => w.length)) > 10 ? ' long' : ''),
+        text: m.name,
+      }));
       return chip;
     });
     const sync = () => {
@@ -428,27 +482,39 @@ export function renderReady({ cfg, marbles, teams }, ready, onChange) {
 
   nameInput.addEventListener('input', () => {
     activeP().name = nameInput.value.slice(0, 12);
-    drawPlayers();
-    drawCards();
+    syncPlayers();
+    syncCards();
     onChange(ready);
   });
   nameInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') nameInput.blur(); });
 
-  function drawPlayers() {
-    playersRow.textContent = '';
-    for (const p of slots) {
+  // Everything is built ONCE and then updated in place: same elements, same sizes, so claiming,
+  // switching players or typing a name never makes anything jump (and badges only pop when new).
+  playersRow.style.setProperty('--np', String(slots.length));
+  const playerEls = slots.map((p) => {
+    const name = h('span', { class: 'pname' });
+    const tag = h('span', { class: 'ptag', 'aria-hidden': 'true' });
+    const btn = h('button', {
+      class: 'player-btn',
+      style: { '--pc': PLAYER_COLORS[(p.slot - 1) % 3] },
+      onclick: () => {
+        ready.activeSlot = p.slot;
+        syncPlayers();
+        syncInput();
+        onChange(ready);
+      },
+    }, h('span', { class: 'pdot', text: String(p.slot) }), name, tag);
+    playersRow.append(btn);
+    return { p, btn, name, tag };
+  });
+  function syncPlayers() {
+    for (const { p, btn, name, tag } of playerEls) {
       const t = p.team != null ? teams[p.team] : null;
-      playersRow.append(h('button', {
-        class: 'player-btn' + (p.slot === ready.activeSlot ? ' on' : ''),
-        style: { '--pc': PLAYER_COLORS[(p.slot - 1) % 3] },
-        onclick: () => {
-          ready.activeSlot = p.slot;
-          drawPlayers();
-          syncInput();
-          onChange(ready);
-        },
-      }, h('span', { class: 'pdot', text: String(p.slot) }), h('span', { text: displayName(p) }),
-      t ? h('span', { class: 'ptag', style: { '--tc': t.color } }) : null));
+      btn.classList.toggle('on', p.slot === ready.activeSlot);
+      btn.setAttribute('aria-pressed', p.slot === ready.activeSlot ? 'true' : 'false');
+      name.textContent = displayName(p);
+      tag.classList.toggle('set', !!t);
+      tag.style.setProperty('--tc', t ? t.color : 'transparent');
     }
   }
   function syncInput() {
@@ -457,45 +523,61 @@ export function renderReady({ cfg, marbles, teams }, ready, onChange) {
     nameInput.placeholder = 'Player ' + p.slot;
     nameLabel.textContent = 'Player ' + p.slot + ' name:';
   }
-  function drawCards() {
-    cards.textContent = '';
-    teams.forEach((t, idx) => {
-      const owner = slots.find((p) => p.team === idx);
-      const teamMarbles = marbles.filter((m) => m.team === idx).slice(0, nT >= 5 ? 3 : nT === 4 ? 4 : 5);
-      const msz = nT >= 5 ? 34 : 42;
-      const card = h('button', {
-        class: 'team-card' + (owner ? ' claimed' : ''),
-        style: { '--tc': t.color },
-        onclick: () => {
-          const me = activeP();
-          if (me.team === idx) { me.team = null; uisfx.toggle(false); }
-          else {
-            if (owner) owner.team = null;
-            me.team = idx;
-            uisfx.claim();
-            // hop to the next player without a team
-            const nextFree = slots.find((p) => p.team == null);
-            if (nextFree) ready.activeSlot = nextFree.slot;
-          }
-          drawPlayers();
-          syncInput();
-          drawCards();
-          onChange(ready);
-        },
+  const unit = cfg.look === 'months' ? ' months' : cfg.look === 'states' ? ' states' : ' marbles';
+  const cardEls = teams.map((t, idx) => {
+    const all = marbles.filter((m) => m.team === idx);
+    const teamMarbles = all.slice(0, nT >= 5 ? 3 : nT === 4 ? 4 : 5);
+    const msz = nT >= 5 ? 34 : 42;
+    const badgeName = h('span', { class: 'badge-name' });
+    const badge = h('span', { class: 'badge', 'aria-hidden': 'true' }, ic('crown', 'crown'), badgeName);
+    const card = h('button', {
+      class: 'team-card',
+      style: { '--tc': t.color },
+      onclick: () => {
+        const me = activeP();
+        const owner = slots.find((p) => p.team === idx);
+        if (me.team === idx) { me.team = null; uisfx.toggle(false); }
+        else {
+          if (owner) owner.team = null;
+          me.team = idx;
+          uisfx.claim();
+          // hop to the next player without a team
+          const nextFree = slots.find((p) => p.team == null);
+          if (nextFree) ready.activeSlot = nextFree.slot;
+        }
+        syncPlayers();
+        syncInput();
+        syncCards();
+        onChange(ready);
       },
-      owner ? h('span', { class: 'badge', style: { '--pc': PLAYER_COLORS[(owner.slot - 1) % 3] } },
-        ic('crown', 'crown'), h('span', { text: displayName(owner) })) : null,
-      t.label ? h('span', { class: 'team-label', text: t.label }) : null,
-      h('span', { class: 'team-name', text: t.name }),
-      h('span', { class: 'team-marbles' }, teamMarbles.map((m) => marbleEl(m, msz, { pad: 3 }))),
-      h('span', { class: 'team-sub', text: marbles.filter((m) => m.team === idx).length + (cfg.look === 'months' ? ' months' : cfg.look === 'states' ? ' states' : ' marbles') }),
-      owner ? null : h('span', { class: 'free-tag', text: 'Tap to claim' }));
-      cards.append(card);
+    },
+    badge,
+    t.label ? h('span', { class: 'team-label', text: t.label }) : null,
+    h('span', { class: 'team-name', text: t.name }),
+    h('span', { class: 'team-marbles' }, teamMarbles.map((m) => marbleEl(m, msz, { pad: 3 }))),
+    h('span', { class: 'team-sub', text: all.length + unit }),
+    h('span', { class: 'free-tag', text: 'Tap to claim' }));
+    cards.append(card);
+    return { card, badge, badgeName, owner: null };
+  });
+  function syncCards() {
+    cardEls.forEach((c, idx) => {
+      const owner = slots.find((p) => p.team === idx) || null;
+      c.card.classList.toggle('claimed', !!owner);
+      c.card.setAttribute('aria-label', teams[idx].name + (owner ? ', claimed by ' + displayName(owner) : ', tap to claim'));
+      if (owner) {
+        c.badgeName.textContent = displayName(owner);
+        c.badge.style.setProperty('--pc', PLAYER_COLORS[(owner.slot - 1) % 3]);
+      }
+      if (owner && owner !== c.owner) {   // pop the badge in only when the owner changes
+        c.badge.classList.remove('pop'); void c.badge.offsetWidth; c.badge.classList.add('pop');
+      }
+      c.owner = owner;
     });
   }
-  drawPlayers();
+  syncPlayers();
   syncInput();
-  drawCards();
+  syncCards();
   body.append(playersRow, nameRow, cards);
 }
 
@@ -515,10 +597,10 @@ export const hud = {
     this._teamEls = [];
     (teams || []).forEach((t, i) => {
       const p = (players || []).find((pl) => pl.team === i);
-      const num = h('span', { text: String(this._teamLeft[i] || 0) });
+      const num = h('span', { class: 'tnum', text: String(this._teamLeft[i] || 0) });
       const pill = h('div', { class: 'pill team-pill' + (this._teamLeft[i] ? '' : ' out'), style: { '--tc': t.color } },
         h('span', { class: 'tdot', text: t.label || '' }), num,
-        p ? h('span', { class: 'tplayer', text: p.name }) : null);
+        p ? h('span', { class: 'tplayer', text: p.name, title: p.name }) : null);
       this._teamEls.push({ pill, num });
       wrap.append(pill);
     });
@@ -534,7 +616,7 @@ export const hud = {
   _setLeft(bump) {
     const el = $('hud-left');
     el.textContent = '';
-    el.append(ic('circles-three'), h('span', { text: this._left + ' left' }));
+    el.append(ic('circles-three'), h('span', { class: 'tnum', text: this._left + ' left' }));
     if (bump) { el.classList.remove('bump'); void el.offsetWidth; el.classList.add('bump'); }
   },
   _setCheer(text, mood, iconName) {

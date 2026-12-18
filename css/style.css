@@ -400,13 +400,12 @@ input { font-family: inherit; -webkit-user-select: text; user-select: text; }
 .opt .opt-emoji { font-size: 1.5em; line-height: 1.1; }
 .opt.num { font-size: clamp(22px, 3.4vmin, 30px); min-width: 64px; }
 .opt.pressed { transform: translateY(5px); box-shadow: 0 1px 0 #a9c6dc; }
+/* selected = same footprint: only the face and bevel colors change (no size, border, weight or scale change) */
 .opt.on {
   background: var(--sun);
   box-shadow: 0 6px 0 #c99a00;
-  animation: opt-pop .35s var(--ease-pop);
 }
 .opt.on.pressed { box-shadow: 0 1px 0 #c99a00; }
-@keyframes opt-pop { 0% { scale: .9; } 100% { scale: 1; } }
 
 /* ---------- GET READY ---------- */
 .chip-grid {
@@ -431,11 +430,11 @@ input { font-family: inherit; -webkit-user-select: text; user-select: text; }
   position: relative;
 }
 .chip .chip-name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.chip.pressed { transform: scale(.92); }
+.chip.pressed { transform: translateY(3px); }
+/* selected = same footprint: background, ink border color (same width) and a bottom bevel, no scale */
 .chip.on {
   background: var(--sun);
   border-color: var(--ink);
-  transform: scale(1.08);
   box-shadow: 0 5px 0 var(--ink);
   z-index: 1;
 }
@@ -448,7 +447,7 @@ input { font-family: inherit; -webkit-user-select: text; user-select: text; }
   background: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='-16 -16 288 288'><path d='M234.29,114.85l-45,38.83L203,211.75a16.4,16.4,0,0,1-24.5,17.82L128,198.49,77.47,229.57A16.4,16.4,0,0,1,53,211.75l13.76-58.07-45-38.83A16.46,16.46,0,0,1,31.08,86l59-4.76,22.76-55.08a16.36,16.36,0,0,1,30.27,0l22.75,55.08,59,4.76a16.46,16.46,0,0,1,9.37,28.86Z' fill='%23ffd23f' stroke='%231d2b53' stroke-width='22' stroke-linejoin='round' paint-order='stroke fill'/></svg>") center / contain no-repeat;
   animation: twinkle 1.2s ease-in-out infinite;
 }
-.chip.on.pressed { transform: scale(1.08) translateY(4px); box-shadow: 0 1px 0 var(--ink); }
+.chip.on.pressed { transform: translateY(4px); box-shadow: 0 1px 0 var(--ink); }
 .chip.dim { opacity: .45; }
 
 .players { display: flex; gap: clamp(8px, 1.6vmin, 14px); flex-wrap: wrap; justify-content: center; margin-bottom: 10px; }
@@ -564,7 +563,6 @@ input { font-family: inherit; -webkit-user-select: text; user-select: text; }
   font-weight: 900;
   white-space: nowrap;
   box-shadow: 0 5px 0 var(--ink);
-  animation: badge-in .5s var(--ease-pop);
   text-transform: uppercase;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -878,7 +876,7 @@ input { font-family: inherit; -webkit-user-select: text; user-select: text; }
   .opt.num { min-width: 48px; }
   .panel { border-radius: 26px; }
   .pill { padding: 5px 10px; }
-  .team-cards { grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); column-gap: 10px; }
+  .team-cards { grid-template-columns: repeat(auto-fit, minmax(min(100%, 130px), 1fr)); column-gap: 10px; }
   .team-card { min-height: 140px; padding: 38px 6px 12px; border-radius: 22px; }
   .team-card .team-label { font-size: 30px; }
   .team-card .team-name { font-size: 19px; }
@@ -914,7 +912,7 @@ input { font-family: inherit; -webkit-user-select: text; user-select: text; }
 /* ---------- landscape tablets: wider panels, two-column setup ---------- */
 @media (orientation: landscape) and (min-width: 900px) {
   .setup-panel, .ready-panel.solo { width: min(100%, 1060px); }
-  .setup-rows { display: grid; grid-template-columns: 1fr 1fr; column-gap: 28px; }
+  .setup-rows { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 28px; }
 }
 .chip.dim { opacity: .62; }
 
@@ -1157,11 +1155,12 @@ input { font-family: inherit; -webkit-user-select: text; user-select: text; }
 
 /* ---------- up to 8 team cards ---------- */
 .ready-panel.wide { width: min(100%, 1060px); }
-.team-cards.four { grid-template-columns: repeat(2, 1fr); }
-.team-cards[data-n="5"], .team-cards[data-n="6"] { grid-template-columns: repeat(3, 1fr); }
-.team-cards[data-n="7"], .team-cards[data-n="8"] { grid-template-columns: repeat(4, 1fr); }
+.team-cards.four { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.team-cards[data-n="5"], .team-cards[data-n="6"] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.team-cards[data-n="7"], .team-cards[data-n="8"] { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.team-cards[data-n="9"], .team-cards[data-n="10"] { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 @media (orientation: landscape) and (min-width: 900px) {
-  .team-cards.four { grid-template-columns: repeat(4, 1fr); }
+  .team-cards.four { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 .team-cards.many { column-gap: clamp(8px, 1.4vmin, 14px); row-gap: 34px; }
 .team-cards.many .team-card { min-height: clamp(130px, 17vmin, 180px); padding: 34px 6px 12px; gap: 6px; border-radius: 24px; }
@@ -1173,7 +1172,7 @@ input { font-family: inherit; -webkit-user-select: text; user-select: text; }
 .team-cards.many .badge { font-size: clamp(15px, 2.4vmin, 22px); padding: 4px 10px; top: -22px; }
 .team-card .team-name { max-width: 100%; overflow-wrap: anywhere; }
 @media (max-width: 500px) {
-  .team-cards.four, .team-cards.many { grid-template-columns: repeat(2, 1fr); }
+  .team-cards.four, .team-cards.many { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .stepper { border-radius: 22px; padding: 8px; }
 }
 
@@ -1318,3 +1317,221 @@ input { font-family: inherit; -webkit-user-select: text; user-select: text; }
   font-size: .85em;
   line-height: 1.1;
 }
+
+/* =====================================================================
+   L1: no layout shifts on the Custom race setup + Get ready screens,
+   and no overflows (long names, 8–10 teams, many tracks, short landscape)
+   ===================================================================== */
+.panel-scroll { overflow-x: hidden; }
+.screen-title, .hint { max-width: 100%; overflow-wrap: anywhere; }
+.tnum, .step-num, .stand-count { font-variant-numeric: tabular-nums; }
+
+/* ---- setup: option buttons never change size; labels truncate instead of spilling ---- */
+.setup-row, .seg { min-width: 0; }
+.opt .opt-label { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.opt:disabled { cursor: default; }
+@media (orientation: landscape) and (min-width: 900px) {
+  /* half-width columns: 5 looks wrap 3 + 2 (never truncated), the 4 places get a little tighter */
+  .seg-look .opt { flex: 1 1 calc(33.33% - 14px); min-width: 0; }
+  .seg-theme .opt { padding-left: 4px; padding-right: 4px; font-size: clamp(16px, 2.2vmin, 20px); min-width: 0; }
+}
+@media (max-width: 500px) {
+  .opt { padding-left: 3px; padding-right: 3px; }
+  .seg-look .opt { flex: 1 1 calc(33.33% - 10px); }
+}
+/* grid items default to min-width:auto, so a long nowrap name ("South Carolina") widened its column */
+.chip { min-width: 0; max-width: 100%; }
+
+/* ---- setup: "How many" = one slot holding the solo count card and the team stepper, crossfaded ---- */
+.swap { display: grid; }
+.swap > .swap-pane {
+  grid-area: 1 / 1;
+  min-width: 0;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity .18s ease, visibility 0s linear .18s;
+}
+.swap > .swap-pane.on { opacity: 1; visibility: visible; transition: opacity .22s ease .06s, visibility 0s; }
+.row-label.swap > .swap-pane { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.count-card {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  gap: 8px;
+  padding: 10px 12px 14px;
+  border: 4px solid var(--ink);
+  border-radius: 28px;
+  background: #fff;
+  box-shadow: 0 6px 0 #a9c6dc;
+}
+.count-card .step-big { justify-content: center; }
+.count-card.fixed .step-big { opacity: .9; }
+.count-opts { position: relative; }
+.count-opts .seg { flex-wrap: nowrap; }
+.count-opts .opt.num { min-width: 0; min-height: 56px; padding-left: 2px; padding-right: 2px; font-size: clamp(20px, 3vmin, 28px); }
+.count-card.fixed .seg { opacity: .35; filter: grayscale(.6); }
+.row-note {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  translate: -50% -50%;
+  max-width: 100%;
+  padding: 6px 16px;
+  border: 3px solid var(--ink);
+  border-radius: 999px;
+  background: var(--sun);
+  color: var(--ink);
+  font-size: clamp(15px, 2.3vmin, 20px);
+  font-weight: 900;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  visibility: hidden;
+  min-width: min(100%, 14.6em);
+  text-align: center;
+}
+.count-card.fixed .row-note { visibility: visible; }
+.step-big.bump { animation: bump .4s var(--ease-pop); }
+/* live labels in fixed boxes: "4 seasons" → "10 teams" → "20 marbles" never reflow */
+.step-big { align-items: baseline; justify-content: center; }
+.step-num { display: inline-block; min-width: 1.12em; text-align: right; }
+.step-word { display: inline-block; min-width: 4.4em; text-align: left; white-space: nowrap; }
+.step-split {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 2.4em;
+  line-height: 1.2;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.step-dots { width: 100%; height: 18px; flex-wrap: nowrap; align-items: center; }
+.step-dots i { flex: 0 1 18px; min-width: 9px; height: auto; aspect-ratio: 1; }
+.stepper { min-width: 0; }
+.step-mid { align-self: stretch; justify-content: center; }
+.step-split { width: 100%; max-height: 2.4em; overflow: hidden; }
+.step-split-txt {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  text-align: center;
+}
+
+/* ---- My tracks: fixed-size tiles (thumbnail on top, 2 lines of name), a "make one" tile ---- */
+.opt.track-opt { justify-content: flex-start; }
+.opt.track-opt .track-name { min-height: 2.2em; display: -webkit-box; align-content: center; }
+.track-thumb { flex: 0 0 auto; aspect-ratio: 64 / 106; }
+.opt.track-new { background: rgba(255, 255, 255, .7); }
+.track-thumb-new {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-style: dashed;
+  background: rgba(255, 255, 255, .8);
+  color: var(--pink);
+  font-size: 34px;
+}
+
+/* ---- Get ready, teams: equal-width player buttons, names truncate, team tag always reserved ---- */
+.players {
+  display: grid;
+  grid-template-columns: repeat(var(--np, 3), minmax(0, 1fr));
+  width: min(100%, 760px);
+  margin-left: auto;
+  margin-right: auto;
+}
+.player-btn { min-width: 0; justify-content: center; }
+.player-btn .pdot { flex: 0 0 auto; }
+.player-btn .pname { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.player-btn .ptag { flex: 0 0 auto; border-style: dashed; background: transparent; opacity: .55; }
+.player-btn .ptag.set { border-style: solid; background: var(--tc); opacity: 1; }
+.player-btn.on .ptag:not(.set) { border-color: #fff; }
+.name-row label { white-space: nowrap; }
+.name-input { max-width: 100%; min-width: 0; }
+
+/* team cards: the badge and "Tap to claim" are always there (hidden, not removed) */
+.team-card { min-width: 0; }
+.team-card .badge { visibility: hidden; opacity: 0; max-width: calc(100% - 10px); }
+.team-card.claimed .badge { visibility: visible; opacity: 1; }
+.team-card .badge.pop { animation: badge-in .5s var(--ease-pop); }
+.badge .badge-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.team-card.claimed .free-tag { visibility: hidden; }
+.team-card .team-name {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  text-align: center;
+  line-height: 1.12;
+  padding: .06em .1em .1em;
+}
+.team-card .team-sub, .team-card .free-tag { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.team-card .team-marbles { max-width: 100%; }
+
+/* ---- HUD: team pills never squeeze into each other; counters don't reflow ---- */
+.hud-teams .team-pill { flex-shrink: 0; max-width: 100%; }
+.team-pill .tnum { min-width: 1.15em; text-align: center; }
+.pill-left .tnum { display: inline-block; min-width: 3.7em; text-align: center; }
+.pill-cheer { max-width: calc(100vw - 20px); }
+.pill-cheer > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+
+/* ---- phones ---- */
+@media (max-width: 500px) {
+  /* 3 players side by side: number + team dot on top, the name under them */
+  .players { gap: 8px; }
+  .player-btn { flex-wrap: wrap; row-gap: 2px; column-gap: 6px; padding: 6px 6px 7px; border-radius: 20px; font-size: 15px; }
+  .player-btn .pname { flex: 1 0 100%; text-align: center; order: 2; }
+  .player-btn .ptag { order: 1; }
+  .count-card { padding: 8px 8px 12px; border-radius: 22px; }
+  .count-opts .seg { gap: 6px; }
+  .count-opts .opt.num { font-size: 20px; padding-left: 2px; padding-right: 2px; border-radius: 16px; }
+  .team-card .badge { font-size: 15px; }
+}
+
+/* ---- short landscape (iPhone sideways): compact rows so more fits above the fold ---- */
+@media (orientation: landscape) and (max-height: 500px) {
+  .setup-panel .screen-title, .ready-panel .screen-title { font-size: 28px; margin-bottom: .2em; }
+  .setup-rows { gap: 10px; }
+  .opt { flex-direction: row; gap: 6px; min-height: 50px; padding: 6px 8px; }
+  .opt .opt-emoji { font-size: 1.25em; }
+  .opt.track-opt { flex-direction: column; }
+  .count-opts .opt.num { min-height: 46px; }
+  .step-btn { width: 56px; height: 56px; }
+  .ready-panel .hint { font-size: 15px; margin-bottom: .4em; }
+  .player-btn { padding: 6px 10px; font-size: 16px; }
+  .team-cards { padding-top: 22px; row-gap: 28px; }
+  .team-cards[data-n="2"], .team-cards[data-n="3"] { grid-template-columns: repeat(var(--n, 3), minmax(0, 1fr)); }
+  .team-cards[data-n="2"] { --n: 2; }
+  .team-cards.four, .team-cards.many { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .team-cards[data-n="5"], .team-cards[data-n="9"], .team-cards[data-n="10"] { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .team-card, .team-cards.many .team-card { min-height: 0; padding: 26px 6px 10px; gap: 4px; border-radius: 20px; }
+  .team-card .team-label { font-size: 26px; }
+  .team-card .team-name, .team-cards.many .team-card .team-name { font-size: 16px; }
+  .team-card .team-sub, .team-card .free-tag { font-size: 12px; }
+  .team-card .free-tag { padding: 1px 8px; border-width: 2px; }
+  .team-card .badge, .team-cards.many .badge { font-size: 14px; padding: 3px 8px; top: -18px; border-width: 3px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .swap > .swap-pane, .swap > .swap-pane.on { transition: none; }
+  .team-card .badge.pop, .step-big.bump { animation: none; }
+}
+/* chip names: up to 2 lines ("South / Carolina", "United Arab / Emirates") in a box that always reserves 2 lines */
+.chip .chip-name {
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  min-height: 2.24em;
+  line-height: 1.12;
+  text-align: center;
+  -webkit-hyphens: auto;
+  hyphens: auto;
+  overflow-wrap: anywhere;
+}
+.chip .chip-name.long { font-size: .84em; line-height: 1.333; min-height: 2.667em; } /* same 2-line box as the others */
