@@ -38,13 +38,30 @@ const prefersReduced = () => {
 const easeInOut = (p) => (p < 0.5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2);
 const easeOutBack = (p) => { const c = 1.9, q = p - 1; return 1 + (c + 1) * q * q * q + c * q * q; };
 const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
-// ---------- 1st-place beat: snappy zoom + short slow-mo + "1ST!" when the first marble finishes ----------
-const BEAT_IN = 0.22;        // s (real time) to ease onto the winner
-const BEAT_CAM = 1.05;       // s the beat owns the camera; then the director picks the race back up
-const BEAT_SLOW = 1.0;       // s of slow-mo (timeScale lerps in/out over ~0.2 s)
-const BEAT_END = 1.4;        // s until the overlay is gone (whole beat < 1.5 s)
-const BEAT_SCALE = 0.45;     // sim speed during the beat
-const BEAT_ZOOM = 1.6;
+// ---------- 1st-place beat: a smooth SPEED RAMP when the first marble crosses the finish ----------
+// Real-time curve (any fps): ease 1.0x -> BEAT_LOW over BEAT_DOWN (ease-in-out), hold BEAT_HOLD while the
+// marble crosses, ramp back to 1.0x over BEAT_UP (ease-out). Camera zoom and the music low-pass follow it.
+const BEAT_DOWN = 0.45;      // s: ramp down (ease-in-out, no snap)
+const BEAT_HOLD = 0.7;       // s: hold the slowest speed while the marble crosses the line
+const BEAT_UP = 1.1;         // s: ramp back up (ease-out: gently picks up speed)
+const BEAT_LOW = 0.25;       // slowest sim speed
+const BEAT_ZOOM = 1.6;       // camera zoom at the slowest point
+const BEAT_LEAD = 0.32;      // s (sim) before the leader reaches the line to start the ramp, so the low point lands on the crossing
+const BEAT_TOTAL = BEAT_DOWN + BEAT_HOLD + BEAT_UP;
+const BEAT_WAIT_MAX = 1.2;   // s: if the leader hasn't crossed by mid-hold, stay slow up to this much longer for it
+/** 0..1 slow-mo amount for beat time t (0 = normal speed, 1 = BEAT_LOW). */
+const beatK = (t) => {
+  if (t <= 0) return 0;
+  if (t < BEAT_DOWN) return easeInOut(t / BEAT_DOWN);
+  if (t < BEAT_DOWN + BEAT_HOLD) return 1;
+  const p = (t - BEAT_DOWN - BEAT_HOLD) / BEAT_UP;
+  if (p >= 1) return 0;
+  const u = 1 - (1 - p) * (1 - p);            // ease-out
+  return 1 - u;
+};
+let AUDIO = null;
+import('./audio.js').then((m) => { AUDIO = m.audio || null; }).catch(() => { /* audio optional */ });
+const warp = (k) => { if (AUDIO && AUDIO.setTimeWarp) { try { AUDIO.setTimeWarp(k); } catch (e) { /* ignore */ } } };
 let SPOT = null;               // radial "hole" sprite: clear centre, solid dark edges (built once)
 function spotSprite() {
   if (SPOT || typeof document === 'undefined') return SPOT;
@@ -272,6 +289,7 @@ export class Race {
     window.removeEventListener('orientationchange', this._onResize);
     if (this._elim) { const r = this._elim.resolve; this._elim = null; r(); }
     if (this._focus) { const r = this._focus.resolve; this._focus = null; if (r) r(); }
+    if (this._beat) { this._beat = null; warp(0); }
     try { this.director.destroy(); } catch (e) { /* ignore */ }
     if (this._hitsOn) { this._hitsOn = false; try { HITS.stop(); } catch (e) { /* ignore */ } }
     try { this.juice.clear(); } catch (e) { /* ignore */ }
@@ -392,7 +410,8 @@ export class Race {
     if (dt > 0.1) dt = 0.1; else if (dt < 0) dt = 0;
     if (this.canvas.clientWidth !== this.W || this.canvas.clientHeight !== this.H) this._resize();
 
-    this.timeScale += (this._targetTimeScale() - this.timeScale) * Math.min(1, dt * 5);
+    if (this._beat && !this._beat.rm) this.timeScale = 1 - (1 - BEAT_LOW) * beatK(this._beat.t);   // exact ramp, any fps
+    else this.timeScale += (this._targetTimeScale() - this.timeScale) * Math.min(1, dt * 5);
     // before start() the sim keeps ticking at 1x so spinners turn and the marbles rest on the gate
     const simOn = this.running || this.world.gateOn;
     const sdt = simOn ? dt * (this.running ? this.speed * this.timeScale : 1) : 0;
@@ -423,7 +442,13 @@ export class Race {
     this.juice.update(dt * this.timeScale * (this.speed > 1 ? 1.3 : 1));
     this._updateElim(dt * this.speed);
     if (this._focus) this._updateFocus(dt);
-    if (this._beat) { this._beat.t += dt; if (this._beat.t >= BEAT_END || this._focus || this._elim) this._beat = null; }
+    if (this._beat) {
+      const b = this._beat, mid = BEAT_DOWN + BEAT_HOLD * 0.5;
+      // stay at the slowest point until the marble actually crosses (so the crossing is in slow-mo)
+      if (!b.finished && b.t + dt > mid && b.wait < BEAT_WAIT_MAX) { b.wait += dt; b.t = mid; } else b.t += dt;
+      if (this._beat.t >= BEAT_TOTAL || this._focus || this._elim || this.destroyed) { this._beat = null; warp(0); }
+      else warp(this._beat.rm ? 0 : beatK(this._beat.t) * 0.9);
+    } else if (!this._beatUsed && this.running && !this.doneEmitted && this.order.length === 0) this._beatLookAhead();
     this._updateCamera(dt);
     this.director.tick(dt);
     if (this.W && this.H) this._render();
@@ -458,7 +483,7 @@ export class Race {
           const place = this.order.length;
           if (place === 1) this.juice.impact(w.x[i], this.track.finishY, 1.6, '#ffd23f');
           if (place <= 3 || t - this.lastFinishSfx > 0.12) { sfx.play('finish'); this.lastFinishSfx = t; }
-          if (!(place === 1 && this._beatBegin(i))) this.director.onEvent(EVK_FINISH, i, place);
+          if (!(place === 1 && this._beatFinish(i))) this.director.onEvent(EVK_FINISH, i, place);
           this._emit({ type: 'finish', id: info.id, place });
         }
       } else if (w.evType[e] === EV_FALL) {
@@ -573,7 +598,6 @@ export class Race {
   // ---------- camera ----------
   _targetTimeScale() {
     if (this._focus) return this._focus.slowmo;
-    if (this._beat && !this._beat.rm && this._beat.t < BEAT_SLOW) return BEAT_SCALE;
     if (!this.running || this.doneEmitted) return 1;
     return this._slowmo ? 0.4 : this._photo ? 0.6 : 1;
   }
@@ -584,10 +608,14 @@ export class Race {
       this._slowmo = false; this._photo = false;
       this._focusCamera(dt);
       this.director.snap();
-    } else if (this._beat && this._beat.t < BEAT_CAM && !this._elim) {
+    } else if (this._beat && !this._elim) {
+      // the director keeps running its own camera underneath; the beat blends toward the marble by the curve
+      const b = this._beat;
+      this.camX = b.dirX; this.camY = b.dirY; this.zoom = b.dirZ;
+      this.director.update(dt);
+      b.dirX = this.camX; b.dirY = this.camY; b.dirZ = this.zoom;
       this._slowmo = false; this._photo = false;
       this._beatCamera(dt);
-      this.director.snap();
     } else if (this._elim) {
       // eliminate(): pan to each marble in turn, then it pops
       this._slowmo = false; this._photo = false;
@@ -616,34 +644,58 @@ export class Race {
   }
 
   // ---------- 1st-place beat ----------
-  /** Start the beat for the first finisher. Returns false (and does nothing) when it would stack. */
+  /** Start the ramp on marble i. Returns false (and does nothing) when it would stack with another slow-mo. */
   _beatBegin(i) {
-    if (!this.running || this.doneEmitted || this._focus || this._elim || this._beat) return false;
+    if (!this.running || this.doneEmitted || this._focus || this._elim || this._beat || this._beatUsed) return false;
     if (this.n <= 2 || this._slowmo) return false;   // final two: their own slow-mo + the winner focus
-    const b = this._beat = {
-      i, t: 0, rm: prefersReduced(), big: false,
-      fromX: this.camX, fromY: this.camY, fromZ: this.zoom,
-      img: null, imgW: 0, imgH: 0, imgDpr: 0,
-    };
+    this._beatUsed = true;
+    const b = this._beat = { i, t: 0, wait: 0, rm: prefersReduced(), big: false, finished: false, finT: 0, img: null, imgW: 0, imgH: 0, imgDpr: 0,
+      dirX: this.camX, dirY: this.camY, dirZ: this.zoom };
     this._focusLabel(b);
     return true;
   }
 
+  /** Each frame before anyone finishes: start the ramp when the leader is about to reach the line. */
+  _beatLookAhead() {
+    const w = this.world, fy = this.track.finishY;
+    let best = -1, by = -1e9;
+    for (let i = 0; i < this.n; i++) {
+      if (w.state[i] !== ACTIVE || this.vis[i] !== 0) continue;
+      if (w.y[i] > by) { by = w.y[i]; best = i; }
+    }
+    if (best < 0) return;
+    // only once it's lined up with the finish chute (the funnel above it slows marbles a lot, so a plain
+    // vy projection from higher up fires far too early)
+    const ch = this.track.chute;
+    const cx = ch && isFinite(ch.x0) && isFinite(ch.x1) ? (ch.x0 + ch.x1) / 2 : 500;
+    const half = ch && isFinite(ch.x0) && isFinite(ch.x1) ? Math.abs(ch.x1 - ch.x0) / 2 + 10 : 130;
+    if (Math.abs(w.x[best] - cx) > half) return;
+    const vy = Math.max(60, w.vy[best]);
+    if ((fy - by) / vy <= BEAT_LEAD) this._beatBegin(best);
+  }
+
+  /** The first marble crossed: pin the beat to it (retarget if another one got there first). */
+  _beatFinish(i) {
+    const b = this._beat;
+    if (b) {
+      if (b.i !== i) { b.i = i; b.img = null; this._focusLabel(b); }
+      b.finished = true; b.finT = b.t;
+      return true;
+    }
+    if (this._beatBegin(i)) { this._beat.finished = true; return true; }
+    return false;
+  }
+
   _beatCamera(dt) {
     const b = this._beat, w = this.world, i = b.i;
+    const k = b.rm ? Math.min(0.5, beatK(b.t)) : beatK(b.t);
+    const wp = Math.min(1, k * 1.5);                              // position locks on a bit faster than the zoom
     const tx = w.x[i], ty = Math.min(w.y[i], this.track.finishY + 60);
-    const tz = Math.max(this.zoom > BEAT_ZOOM ? this.zoom : BEAT_ZOOM, b.fromZ);
-    const p = clamp01(b.t / (b.rm ? 0.15 : BEAT_IN));
-    if (p < 1) {
-      const e = easeInOut(p);
-      this.camX = b.fromX + (tx - b.fromX) * e;
-      this.camY = b.fromY + (ty - b.fromY) * e;
-      this.zoom = b.fromZ + ((b.rm ? Math.min(tz, 1.3) : tz) - b.fromZ) * e;
-    } else {
-      const a = 1 - Math.exp(-dt * 12);
-      this.camX += (tx - this.camX) * a;
-      this.camY += (ty - this.camY) * a;
-    }
+    const tz = Math.max(BEAT_ZOOM, b.dirZ);
+    // camera = director's camera blended toward the marble by the curve (no compounding: same k -> same view)
+    this.camX = b.dirX + (tx - b.dirX) * wp;
+    this.camY = b.dirY + (ty - b.dirY) * wp;
+    this.zoom = b.dirZ + (tz - b.dirZ) * k;
     this._clampCam();
   }
 
@@ -651,23 +703,27 @@ export class Race {
     const b = this._beat, w = this.world, i = b.i;
     const dpr = this.dpr, t = b.t;
     const px = w.x[i] * S + ox, py = w.y[i] * S + oy, pr = w.r[i] * S;
-    const out = clamp01((BEAT_END - t) / 0.3);              // fade out at the end
-    const pin = clamp01((t - 0.06) / 0.28);                 // pop in
-    if (pin <= 0 || out <= 0) return;
-    const pop = b.rm ? 1 : easeOutBack(pin);
+    const k = beatK(t);
+    const out = t < BEAT_DOWN + BEAT_HOLD ? 1 : clamp01(1 - (t - BEAT_DOWN - BEAT_HOLD) / (BEAT_UP * 0.55));
+    const ringIn = clamp01(k * 1.3);
+    if (ringIn <= 0 || out <= 0) return;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.globalAlpha = out;
+    ctx.globalAlpha = out * ringIn;
     // gold ring
-    const ringR = pr * (1.5 + 0.12 * Math.sin(t * 9)) * (0.6 + 0.4 * pop);
+    const ringR = pr * (1.5 + 0.1 * Math.sin(t * 7)) * (0.6 + 0.4 * ringIn);
     ctx.lineWidth = Math.max(3 * dpr, pr * 0.16) + 4 * dpr; ctx.strokeStyle = FOCUS_INK;
     ctx.beginPath(); ctx.arc(px, py, ringR, 0, Math.PI * 2); ctx.stroke();
     ctx.lineWidth = Math.max(3 * dpr, pr * 0.16); ctx.strokeStyle = FOCUS_GOLD;
     ctx.stroke();
-    // "1ST!" slams in above the marble
+    ctx.globalAlpha = out;
+    if (!b.finished) { ctx.globalAlpha = 1; return; }
+    // "1ST!" badge slams in the moment the marble crosses
+    const pin = clamp01((t - b.finT) / 0.28);
+    const pop = b.rm ? 1 : easeOutBack(pin);
+    if (pin <= 0) { ctx.globalAlpha = 1; return; }
     const fs = Math.round(Math.max(34, Math.min(64, Math.min(this.W, this.H) * 0.075)) * dpr * (b.rm ? 1 : 0.6 + 0.4 * pop));
     ctx.font = `${fs}px 'Lilita One', 'Arial Rounded MT Bold', system-ui, sans-serif`;
     ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic'; ctx.lineJoin = 'round';
-    // on a chunky badge so it reads over anything on the track (e.g. the FINISH sign)
     const tw = ctx.measureText('1ST!').width;
     const bw = tw + fs * 0.9, bh = fs * 1.22, br = bh / 2, bord = Math.max(3, fs * 0.09);
     const by = Math.max(8 * dpr, py - ringR - 14 * dpr - bh);
@@ -676,13 +732,13 @@ export class Race {
     ctx.fillStyle = '#c98a00'; rr(bx, by + bh * 0.12, bw, bh); ctx.fill();          // bevel
     ctx.fillStyle = FOCUS_GOLD; rr(bx, by, bw, bh); ctx.fill();
     ctx.lineWidth = bord; ctx.strokeStyle = FOCUS_INK; rr(bx, by, bw, bh + bh * 0.12); ctx.stroke();
-    const tx = bx + bw / 2, ty = by + bh * 0.5 + fs * 0.36;
+    const txx = bx + bw / 2, tyy = by + bh * 0.5 + fs * 0.36;
     ctx.lineWidth = Math.max(4, fs * 0.17); ctx.strokeStyle = FOCUS_INK;
-    ctx.strokeText('1ST!', tx, ty);
-    ctx.fillStyle = '#ffffff'; ctx.fillText('1ST!', tx, ty);
+    ctx.strokeText('1ST!', txx, tyy);
+    ctx.fillStyle = '#ffffff'; ctx.fillText('1ST!', txx, tyy);
     // flag + name label beside the marble (right, else left)
     if (b.img) {
-      const lp = clamp01((t - 0.14) / 0.3), sc = b.rm ? 1 : easeOutBack(lp);
+      const lp = clamp01((t - b.finT - 0.08) / 0.3), sc = b.rm ? 1 : easeOutBack(lp);
       if (lp > 0) {
         const lw = b.imgW * sc, lh = b.imgH * sc, gap = 10 * dpr + pr * 0.4;
         let lx = px + ringR + gap;

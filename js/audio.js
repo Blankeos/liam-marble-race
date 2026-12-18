@@ -163,7 +163,9 @@ class Engine {
     this.music = this._gain(MUSIC_BUS);
     this.musicVol = this._gain(1);
     this.duckG = this._gain(1);
-    this.music.connect(this.musicVol); this.musicVol.connect(this.duckG); this.duckG.connect(this.master);
+    // time-warp low-pass (race slow-mo makes the music sound muffled / underwater, see setTimeWarp)
+    this.warpLP = this._filt('lowpass', 20000, 0.9);
+    this.music.connect(this.musicVol); this.musicVol.connect(this.warpLP); this.warpLP.connect(this.duckG); this.duckG.connect(this.master);
     this.musicRev = this._gain(MUSIC_BUS);
     this.musicRevVol = this._gain(1);
     this.duckRev = this._gain(1);
@@ -904,6 +906,13 @@ export const audio = {
     resume();
     if (!want) { if (eng.cur) eng.stopTheme(eng.cur, now(), 0.8); return; }
     startWanted();
+  },
+  /** Race slow-mo amount 0..1 (0 = normal, 1 = deepest slow-mo): dips a low-pass on the music. Call per frame. */
+  setTimeWarp(k) {
+    if (!eng) return;
+    const v = Math.max(0, Math.min(1, +k || 0));
+    const f = 20000 * Math.pow(700 / 20000, v);   // 20 kHz -> ~700 Hz, exponential so it sounds even
+    try { eng.warpLP.frequency.setTargetAtTime(f, ctx.currentTime, 0.03); } catch (e) { /* ignore */ }
   },
   setIntensity(x) {
     const v = Math.max(0, Math.min(1, +x || 0));
