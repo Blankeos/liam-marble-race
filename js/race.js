@@ -400,6 +400,11 @@ export class Race {
       }
       if (steps === MAX_STEPS_PER_FRAME) this.acc = 0;
       if (this.destroyed) return;
+      // the holes "filled up" (track.pitCap reached): drawTrack slides green lids over them
+      if (this.world.pitsClosed && this.track.closedT == null) {
+        this.track.closedT = this.track.pitCap === 0 ? -10 : this.world.t;
+        if (this.track.pitCap !== 0 && this.track.pits && this.track.pits.length) { try { sfx.play('pop'); } catch (e) { /* audio optional */ } }
+      }
       if (this.running) this.director.record();
     }
     if (this.gateAnim >= 0 && this.gateAnim <= 1) this.gateAnim += (dt * this.speed) / GATE_OPEN_TIME;

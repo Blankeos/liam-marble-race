@@ -8,14 +8,15 @@ Serve locally with `python3 -m http.server <port>` from the project root (`~/Des
 ## Game rules (from Liam — follow exactly)
 - Sky background on EVERY screen.
 - Start screen: animated title, **Play** (instant start with `DEFAULT_CONFIG`) and **Make your own** (setup).
-- Setup: mode **Solo** / **Teams** (2 or 3 teams), solo marble count, marble look (🎨 colors / 😀 emojis / 🌍 country flags), **where to play** (theme: Sky / Space / Candy), **Game speed** (Short / Normal / Long).
+- Setup: mode **Solo** / **Teams** (2 or 3 teams), solo marble count, marble look (🎨 colors / 😀 emojis / 🌍 country flags), **where to play** (theme: Sky / Space / Candy). There is NO game-speed setting: one way to play.
   - Teams: 2 teams → 40 marbles (20 each), 3 teams → 39 marbles (13 each).
   - There is NO elimination cap and NO "most marbles wins". The game **always ends with exactly ONE winning marble**.
 - Get ready: optional. Solo: tap a marble to cheer for. Teams: local head-to-head, up to **3 players** each claim a different team (tap "Player 1/2/3", then tap a team; optional name entry, default "Player 1" etc.; big badge on each claimed team). A big **Play** button always skips straight to the race.
 - Each round is a race down a vertical obstacle course. A NEW layout every round (never the same as the previous round).
   - Marbles that fall into a **pit** (gap in the course) are eliminated.
   - The marble that finishes **LAST** is eliminated.
-  - If fallen + last is fewer than `minEliminations(alive, speed)`, more marbles are taken from the back of the finishing order until the minimum is met.
+  - That's ALL: no quota, no topping-up. Callout counts are the real eliminations that round.
+  - Games don't drag because the TRACKS scale danger with how many marbles are alive (`tracks.js` `pitBudget(alive)` / `DANGER`): many marbles → more and wider pits spread over several rows; few → fewer and smaller; 2–3 left → no pits (clean 1v1). Pits "fill up": after `track.pitCap` falls in one race they close (physics `world.pitsClosed`, green lids drawn) so one clump can't wipe the field. A few "wild" rounds allow a bigger cap, so a MEGA can still happen rarely. Custom courses get the same fill-up cap on Liam's holes. Tuned with `node dev/R-games.mjs`: 40 marbles ≈ 10–14 rounds (avg ~12), MEGA ≈ 0.6 per game.
   - Never eliminate everyone: at least one survives (if all fell, the one that fell last survives).
   - Callout by count of eliminated marbles: 1 "ELIMINATED!", 2 "DOUBLE ELIMINATION!", 3 "TRIPLE ELIMINATION!", 4 "QUADRUPLE ELIMINATION!", 5 "QUINTUPLE ELIMINATION!", 6+ "MEGA ELIMINATION! ×N". The bigger the number, the bigger the show.
 - Between rounds: who got eliminated + standings (marbles left; per team in teams mode, with player names next to claimed teams).
@@ -25,7 +26,7 @@ Serve locally with `python3 -m http.server <port>` from the project root (`~/Des
 ## Files and owners
 | File | Owner | What |
 |---|---|---|
-| `js/config.js` | integrator | defaults, enums, `minEliminations`, constants (already written — read it) |
+| `js/config.js` | integrator | defaults, enums, constants (already written — read it) |
 | `index.html`, `css/style.css`, `js/main.js`, `js/ui.js` | **B (screens)** | DOM, screens, flow, HUD, round results, winner screen |
 | `js/physics.js`, `js/race.js`, `js/game.js` | **A (race)** | 2D physics, race sim + canvas render + camera, pure round rules |
 | `js/tracks.js`, `js/looks.js` | **C (tracks)** | track generation, track drawing, themes, marble identities |
@@ -69,7 +70,7 @@ Teams: each team has ONE strong color; every marble of a team shares the team co
 export const THEMES: { sky: Theme, space: Theme, candy: Theme }
 // Theme: { id, name, emoji, wall, wallEdge, peg, bumper, spinner, pit, finish, accent, skyMood /*'day'|'night'|'candy' for sky.js*/ }
 
-export function generateTrack({ seed, round, themeId, aliveCount, minElims, prevSignature }): Track
+export function generateTrack({ seed, round, themeId, aliveCount, prevSignature }): Track
 export function drawTrack(ctx, track, theme, t)   // world coordinates (caller already applied camera transform); t = sim time (s)
 ```
 ```js
@@ -87,7 +88,7 @@ Track = {
 ```
 - Course is a tall vertical side view, walls on both sides, roughly 3000–5000 units tall, a race lasting ~15–30 s at 1×.
 - Mix obstacle "sections" randomly (peg fields, zig-zag ramps, funnels, spinner rows, bumper clusters, split paths with pits beside them, …). Seeded random so a seed reproduces the layout.
-- Pits must be avoidable but hungry: tune so pits eat roughly `minElims - 1` marbles on average (more pits when there are many marbles, few or none when 2–3 are left). A track must NEVER trap marbles forever (no flat ledges/cups marbles can rest in); everything slopes.
+- Pits must be avoidable but hungry, scaled by `pitBudget(aliveCount)` (more pits when there are many marbles, none when 2–3 are left), with `pitCap` closing them after a few falls. A track must NEVER trap marbles forever (no flat ledges/cups marbles can rest in); everything slopes.
 - The final 2 marbles still need a real race.
 - `drawTrack`: bright, chunky obstacles with dark outlines, glossy highlights, spinners visibly spinning, bumpers that flash and squash briefly when `t - hitT < 0.25`, pits drawn as holes into the clouds below, checkered finish line. Cache static parts (e.g. pre-render static geometry to offscreen canvases in chunks) so it stays fast.
 
@@ -208,7 +209,7 @@ export const audio = {
 - Track objects must stay plain JSON-serializable data (no class instances or functions inside), so an editor can save and load courses.
 
 ## 🎨 UI rules (added later, everyone)
-- **No emojis as UI icons.** Every button, toggle, label or heading icon (play, pause, settings, exit, music, SFX, Custom race, Create, tournament trophy, bracket, mode/look/theme/speed choices, back/next, restart…) uses `icon(name)` from `js/icons.js`: Phosphor fill-weight SVGs inlined for offline use, `currentColor`, 1em. Style them to match the chunky outlined buttons. Emojis are allowed ONLY as game content: the "Emojis" marble look and country flags on marbles. No emojis in callout text, banners or headings.
+- **No emojis as UI icons.** Every button, toggle, label or heading icon (play, pause, settings, exit, music, SFX, Custom race, Create, tournament trophy, bracket, mode/look/theme choices, back/next, restart…) uses `icon(name)` from `js/icons.js`: Phosphor fill-weight SVGs inlined for offline use, `currentColor`, 1em. Style them to match the chunky outlined buttons. Emojis are allowed ONLY as game content: the "Emojis" marble look and country flags on marbles. No emojis in callout text, banners or headings.
 - **3D button bevel:** the darker bevel must be EXACTLY the same width and corner radius as the button face and only show at the BOTTOM. Use `box-shadow: 0 6px 0 <darker shade>` (no spread, no blur, no separate wider layer or extra border sticking out at the sides), or a `::before/::after` with `inset: 0` + `translateY`. On press: `translateY(4–6px)` and shrink the shadow by the same amount so the button pushes down. Check it with a zoomed-in screenshot.
 
 ## 🔤 Fonts (added later, everyone)

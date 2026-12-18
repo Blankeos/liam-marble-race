@@ -2,7 +2,8 @@
 // 1) static sanity over many generated tracks; 2) with --sim, races with A's physics to measure
 //    pit falls vs the wanted budget, race time, timeouts.
 import { generateTrack, pitBudget, TRACK_TUNING, THEMES, serializeTrack, deserializeTrack } from '../js/tracks.js';
-import { minEliminations, MARBLE_RADIUS } from '../js/config.js';
+import { MARBLE_RADIUS } from '../js/config.js';
+const minEliminations = () => 1; // game speed was removed; pits now scale with aliveCount only
 import { checkTrack } from './C-check.js';
 
 const N = Number(process.argv[2]) || 300;

@@ -1,7 +1,7 @@
 // Custom (editor-made) courses: compile to a Track, local storage, starter templates (owner: Y).
 // Pure data + localStorage only (no DOM), so it also runs in node (see dev/Y-templates.mjs).
 // See CONTRACT.md "Create mode: track editor".
-import { buildFrame, FRAME, THEMES, funnelDepth } from './tracks.js';
+import { buildFrame, FRAME, THEMES, funnelDepth, pitCapFor } from './tracks.js';
 import { SEG_RADIUS, SPINNER_RADIUS } from './config.js';
 const FINISH_CLEAR = funnelDepth() + 10; // pieces stay above the finish funnel
 
@@ -81,11 +81,13 @@ function clipX(x1, y1, x2, y2) {
  * spawn, gate area, bunting, the generator's finish funnel + chute + basin at doc.finishY) plus the pieces.
  * Never throws on silly input: unknown pieces are skipped, numbers are clamped into the legal area.
  */
-export function compileCustom(doc) {
+export function compileCustom(doc, opts = {}) {
   const d = doc && typeof doc === 'object' ? doc : {};
   const finishY = Math.round(clamp(num(d.finishY, 3000), FINISH_MIN, FINISH_MAX));
   const themeId = THEMES[d.themeId] ? d.themeId : 'sky';
   const tr = buildFrame(finishY, themeId);
+  // in a game round: Liam's holes "fill up" like generated pits, so one clump can't wipe the field
+  if (opts.aliveCount) tr.pitCap = pitCapFor((opts.seed >>> 0) || 1, opts.aliveCount);
   const segs = tr.segments;
   const seg = (x1, y1, x2, y2, kind, tag) => {
     const c = clipX(x1, y1, x2, y2);
@@ -259,6 +261,9 @@ function pegParty() {
   out.push({ type: 'funnel', x: 500, y: 1450, w: 900, gap: 150, depth: 220 });
   out.push(B(500, 1700, 30));
   rows(1820, 7, true);
+  // two holes near the bottom keep big games moving (they "fill up" after a few marbles)
+  out.push({ type: 'hole', x: 250, y: 2600, w: 70, h: 60 });
+  out.push({ type: 'hole', x: 750, y: 2600, w: 70, h: 60 });
   return out;
 }
 
@@ -275,6 +280,9 @@ function zigZag() {
       else out.push(B(800, y + 230, 22));
     }
   }
+  // holes where the last ramp drops the marbles off (they "fill up" after a few)
+  out.push({ type: 'hole', x: 140, y: 2800, w: 60, h: 60 });
+  out.push({ type: 'hole', x: 560, y: 2800, w: 60, h: 60 });
   return out;
 }
 
@@ -292,6 +300,8 @@ function spinnerStorm() {
       out.push(B(890, y + 20, 24));
     }
   }
+  out.push({ type: 'hole', x: 260, y: 2800, w: 70, h: 60 });
+  out.push({ type: 'hole', x: 740, y: 2800, w: 70, h: 60 });
   return out;
 }
 

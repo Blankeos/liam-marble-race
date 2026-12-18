@@ -60,7 +60,8 @@
 //   &auto=1 (skip the GET READY button)  &flush=1 (perf: include GPU raster time in "frame work")  &look=flags  &theme=space
 import { Race } from '../js/race.js';
 import { newGame, resolveRound, teamCounts } from '../js/game.js';
-import { minEliminations, DEFAULT_CONFIG } from '../js/config.js';
+import { DEFAULT_CONFIG } from '../js/config.js';
+const minEliminations = () => 1; // game speed was removed
 import * as tracks from '../js/tracks.js';
 import * as looks from '../js/looks.js';
 import * as fx from '../js/fx.js';

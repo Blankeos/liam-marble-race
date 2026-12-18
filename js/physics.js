@@ -83,6 +83,9 @@ export class World {
     this.evType = new Uint8Array(capacity * 2 + 4);
     this.evId = new Int32Array(capacity * 2 + 4);
     this.evCount = 0;
+    // pits "fill up": after track.pitCap falls this race the holes close (marbles drop through safely)
+    this.fallCount = 0;
+    this.pitsClosed = track.pitCap === 0; // 0 = holes closed this race (e.g. the 1v1 finale)
 
     this._buildStatics(track);
     this._buildMarbleGrid(track);
@@ -492,13 +495,15 @@ export class World {
         continue;
       }
       let fell = false;
-      for (let k = 0; k < pits.length; k++) {
+      if (!this.pitsClosed) for (let k = 0; k < pits.length; k++) {
         const p = pits[k];
         if (xi >= p.x && xi <= p.x + p.w && yi >= p.y && yi <= p.y + p.h) { fell = true; break; }
       }
       if (fell) {
         state[i] = GONE;
         this._event(EV_FALL, i);
+        this.fallCount++;
+        if (typeof tr.pitCap === 'number' && this.fallCount >= tr.pitCap) this.pitsClosed = true;
         continue;
       }
       // stuck detection (not while waiting on the start gate)

@@ -1,7 +1,7 @@
 // Screens, HUD, round results and winner view (owner: B).
 // Pure view code: main.js owns the flow and passes data + callbacks in.
 
-import { SOLO_COUNTS, LOOKS, SPEEDS, TEAM_MIN, TEAM_MAX, teamSizeFor, validTeamCount, MONTH_TEAM_COUNTS } from './config.js';
+import { SOLO_COUNTS, LOOKS, TEAM_MIN, TEAM_MAX, teamSizeFor, validTeamCount, MONTH_TEAM_COUNTS } from './config.js';
 import { monthTeams } from './months.js';
 import { icon } from './icons.js';
 import * as uisfx from './uisfx.js';
@@ -209,7 +209,6 @@ export function renderSetup(cfg, themes, onChange, customs = []) {
     { key: 'look', label: 'Marble look', opts: LOOKS },
     { key: 'theme', label: 'Where to play', opts: Object.values(themes).map((t) => ({ id: t.id, label: t.name, emoji: t.emoji })) },
     customs.length ? { key: 'theme', label: 'My tracks', tracks: true, opts: customs.map((d) => ({ id: 'custom:' + d.id, label: d.name || 'My track', doc: d })) } : null,
-    { key: 'speed', label: 'Game speed', opts: SPEEDS },
   ];
   const clampTeams = (n, dir = 0) => validTeamCount(cfg, n, dir);
   cfg.teamCount = clampTeams(cfg.teamCount);

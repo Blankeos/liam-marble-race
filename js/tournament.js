@@ -10,7 +10,6 @@
 // guarded, so a missing piece degrades instead of breaking the tournament.
 
 import { COUNTRIES, paintFlag, flagEmoji } from './flags.js';
-import { minEliminations } from './config.js';
 import { icon } from './icons.js';
 import * as uisfx from './uisfx.js';
 
@@ -18,7 +17,6 @@ const TAU = Math.PI * 2;
 const HEATS = 4, HEAT_SIZE = 14, HEAT_ADV = 5;
 const SEMIS = 2, SEMI_SIZE = 10, SEMI_ADV = 4;
 const TOTAL = HEATS * HEAT_SIZE; // 56
-const FINALE_SPEED = 'long';    // last place (+ pit fallers) out each round
 // Always in the tournament (Liam knows these); the rest is a random pick.
 const FAVORITES = ['JP', 'PH', 'BR', 'US', 'CN', 'SE', 'DE', 'FR', 'IT', 'GB', 'KR', 'IN', 'CA', 'MX', 'AR', 'ES',
   'PT', 'NL', 'CH', 'NO', 'AU', 'TR', 'EG', 'ZA', 'GR', 'IE', 'UA', 'JM'];
@@ -786,7 +784,7 @@ class Tournament {
   }
 
   /** Run one race on the race screen. Resolves with { done, race } once the race reports 'done'. */
-  async runRace({ ids, stageLabel, goalLabel, goalIcon, cutoff, mode, bannerText, bannerSub, minElims, round }) {
+  async runRace({ ids, stageLabel, goalLabel, goalIcon, cutoff, mode, bannerText, bannerSub, round }) {
     const { canvas } = this.buildRaceScreen({ stageLabel, goalLabel, goalIcon, ids, cutoff, mode });
     const { tracks, race: RaceMod } = this.M;
     if (!tracks || !RaceMod || !RaceMod.Race) throw new Error('The race engine is not ready yet (tracks.js / race.js).');
@@ -795,7 +793,7 @@ class Tournament {
     this.sky((theme && theme.skyMood) || 'day', this.raceNo);
     const track = tracks.generateTrack({
       seed: (Math.random() * 0xffffffff) >>> 0, round: this.raceNo, themeId: theme ? theme.id : 'sky',
-      aliveCount: ids.length, minElims, prevSignature: this.prevSig,
+      aliveCount: ids.length, prevSignature: this.prevSig,
     });
     this.prevSig = track.signature || '';
     const marbles = ids.map((id) => this.byId.get(id));
@@ -895,7 +893,6 @@ class Tournament {
       ids: group.ids, stageLabel: kind === 'heat' ? `HEAT ${index + 1}/${HEATS}` : `SEMI ${index + 1}/${SEMIS}`,
       goalLabel: `TOP ${adv} GO THROUGH`, cutoff: adv, mode: 'qualify',
       bannerText: big, bannerSub: `${group.ids.length} nations · top ${adv} go through!`,
-      minElims: 2,
     });
     // ranking: finishers → unfinished (by progress) → fallen (fell later = better)
     const seen = new Set();
@@ -984,12 +981,10 @@ class Tournament {
     const take = (a) => (a || []).filter((id) => alive.has(id) && !seen.has(id) && seen.add(id));
     let fallen = take(done.fallen);
     const ranking = take(done.order).concat(take(done.unfinished), state.alive.filter((id) => !seen.has(id)));
-    const min = minEliminations(state.alive.length, state.cfg.speed);
     const last = [];
     let back = ranking.length - 1;
     if (state.alive.length > 1) {
-      if (back >= 0) last.push(ranking[back--]);
-      while (fallen.length + last.length < min && back >= 0) last.push(ranking[back--]);
+      if (back >= 0) last.push(ranking[back--]); // last place (+ pit fallers) out: no quota
       if (fallen.length + last.length >= state.alive.length) { if (ranking.length) last.pop(); else fallen.pop(); }
     } else fallen = [];
     const eliminated = fallen.concat(last);
@@ -1000,21 +995,20 @@ class Tournament {
   }
 
   async finale() {
-    const cfg = { mode: 'solo', speed: FINALE_SPEED, theme: this.theme ? this.theme.id : 'sky', look: 'flags' };
+    const cfg = { mode: 'solo', theme: this.theme ? this.theme.id : 'sky', look: 'flags' };
     const finalists = this.final.ids.map((id) => this.byId.get(id));
     const G = this.M.game;
     const state = G && G.newGame ? G.newGame(cfg, finalists, []) : { cfg, marbles: finalists, players: [], alive: this.final.ids.slice(), round: 0, history: [] };
     while (state.alive.length > 1) {
       const round = state.round + 1;
       const n = state.alive.length;
-      const min = minEliminations(n, FINALE_SPEED);
       this.au('playMusic', n <= 3 ? 'finale' : 'race');
       this.au('setIntensity', Math.min(1, 0.55 + (8 - n) * 0.07));
       const done = await this.runRace({
         ids: state.alive.slice(), stageLabel: `FINALE · ROUND ${round}`,
         goalLabel: n === 2 ? 'WINNER TAKES ALL' : 'LAST PLACE IS OUT', goalIcon: n === 2 ? 'trophy' : 'skull', cutoff: n - 1, mode: 'elim',
         bannerText: n === 2 ? 'THE FINAL RACE!' : `FINALE ROUND ${round}`, bannerSub: n === 2 ? 'winner takes the trophy!' : `${n} nations left`,
-        minElims: min, round,
+        round,
       });
       const res = this.resolve(state, done);
       this.final.rounds = round;

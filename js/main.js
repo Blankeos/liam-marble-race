@@ -10,7 +10,7 @@
 //     target = a Race (pause/resume) or { pause(), resume(), restart?(), exit?() }. While a target is
 //     attached the corner shows the pause button and the pause overlay drives it (Restart / Exit only if provided).
 
-import { DEFAULT_CONFIG, minEliminations, marbleCountFor, TEAM_MIN, TEAM_MAX, validTeamCount } from './config.js';
+import { DEFAULT_CONFIG, marbleCountFor, TEAM_MIN, TEAM_MAX, validTeamCount } from './config.js';
 import * as ui from './ui.js';
 import * as uisfx from './uisfx.js';
 
@@ -493,7 +493,7 @@ async function runRound(s, reuseTrack) {
     // custom course: the same course every round (re-read, so an edit made meanwhile shows up)
     try {
       gameDoc = getDoc(gameDoc.id) || gameDoc;
-      pristine = cloneTrack(M.custom.compileCustom(gameDoc));
+      pristine = cloneTrack(M.custom.compileCustom(gameDoc, { aliveCount: aliveIds.length, seed: (Math.random() * 2147483647) | 0 }));
     } catch (e) { console.error('[main] custom course failed, using a generated one', e); }
   }
   if (!pristine) {
@@ -502,7 +502,6 @@ async function runRound(s, reuseTrack) {
       round: roundNo,
       themeId: theme.id,
       aliveCount: aliveIds.length,
-      minElims: minEliminations(aliveIds.length, cfg.speed),
       prevSignature,
     });
     prevSignature = t.signature;
@@ -934,12 +933,10 @@ function makeStubs() {
     resolveRound(st, done) {
       const fallen = done.fallen.slice();
       const order = done.order.concat(done.unfinished);
-      const need = minEliminations(st.alive.length, st.cfg.speed);
       const out = fallen.slice();
       const last = [];
       let i = order.length - 1;
       if (i >= 0 && order.length > 1) { last.push(order[i]); out.push(order[i]); i--; }
-      while (out.length < need && i > 0) { last.push(order[i]); out.push(order[i]); i--; }
       if (out.length >= st.alive.length) out.splice(out.indexOf(fallen[fallen.length - 1]), 1);
       st.alive = st.alive.filter((id) => !out.includes(id));
       st.round++;

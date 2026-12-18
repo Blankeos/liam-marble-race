@@ -1,5 +1,4 @@
 // Pure round rules (owner: A). No DOM.
-import { minEliminations } from './config.js';
 
 /** @returns GameState = { cfg, marbles, players, alive, round, history } */
 export function newGame(cfg, marbles, players) {
@@ -18,7 +17,6 @@ export function newGame(cfg, marbles, players) {
  * Rules:
  *  - every marble that fell into a pit is out;
  *  - the marble that finished LAST is out;
- *  - if fallen + last < minEliminations(alive, speed), take more from the back of the finishing order;
  *  - never eliminate everyone: if all fell, the one that fell last survives; if the only
  *    finisher(s) would go too, the best finisher survives.
  * Unfinished marbles (race timeout) rank behind every finisher, in the given progress order.
@@ -47,11 +45,8 @@ export function resolveRound(state, doneEvent) {
   if (aliveCount <= 1) {
     fallen = [];
   } else {
-    const min = minEliminations(aliveCount, state.cfg && state.cfg.speed);
-    // last place is always out (if anyone is ranked)
-    let back = ranking.length - 1;
-    if (back >= 0) last.push(ranking[back--]);
-    while (fallen.length + last.length < min && back >= 0) last.push(ranking[back--]);
+    // last place is always out (if anyone is ranked). No quota: only real falls + last place.
+    if (ranking.length > 0) last.push(ranking[ranking.length - 1]);
 
     // never eliminate everyone
     if (fallen.length + last.length >= aliveCount) {

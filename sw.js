@@ -1,5 +1,5 @@
 // Offline cache: network-first for the app shell so updates land, cache fallback when offline.
-const CACHE = 'marble-race-v7';
+const CACHE = 'marble-race-v8';
 const ASSETS = [
   './',
   'index.html',
@@ -64,6 +64,7 @@ self.addEventListener('fetch', (e) => {
         }
         return res;
       })
-      .catch(() => caches.match(req, { ignoreSearch: true }).then((r) => r || caches.match('index.html'))),
+      // offline: cached copy; only page navigations fall back to index.html (never hand HTML to a JS import)
+      .catch(() => caches.match(req, { ignoreSearch: true }).then((r) => r || (req.mode === 'navigate' ? caches.match('index.html') : Response.error()))),
   );
 });

@@ -1495,7 +1495,7 @@ class Editor {
     if (this.dead || this.testing) return;
     let track = null;
     try { track = this.C.compileCustom(this.doc); } catch (e) { console.error(e); toast('This course has a problem', 2000, 'play'); return; }
-    const marbles = looks.makeMarbles({ mode: 'solo', soloCount: 6, teamCount: 2, look: 'colors', theme: this.doc.themeId, speed: 'normal' }).slice(0, 6);
+    const marbles = looks.makeMarbles({ mode: 'solo', soloCount: 6, teamCount: 2, look: 'colors', theme: this.doc.themeId }).slice(0, 6);
     this.sel = null; this.tool = null; this.g = null; this.ptrs.clear();
     this.refresh();
     this.hideMini();

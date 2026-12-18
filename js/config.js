@@ -6,7 +6,6 @@ export const DEFAULT_CONFIG = Object.freeze({
   soloCount: 20,       // 6..40 (solo only)
   look: 'flags',       // 'colors' | 'emojis' | 'flags' | 'months'  (Countries is the default)
   theme: 'sky',        // 'sky' | 'space' | 'candy'
-  speed: 'normal',     // 'short' | 'normal' | 'long'
 });
 
 export const SOLO_COUNTS = [6, 10, 15, 20, 30, 40];
@@ -23,13 +22,10 @@ export const MONTH_COUNT = 12;
 export const MONTH_TEAM_COUNTS = [2, 3, 4, 6];
 export const MONTH_TEAM_DEFAULT = 4;   // the 4 seasons
 
-// Game speed: how many marbles must go out each round (fallen + last places).
+// Elimination rule (Liam's): each round, LAST PLACE plus every marble that actually falls into a
+// hole/pit is out. No quota. The tracks get more dangerous when many marbles are alive
+// (tracks.js pitBudget), so early rounds knock out several on their own.
 // The game ALWAYS continues until exactly one marble is left.
-export const SPEEDS = [
-  { id: 'short', label: 'Short', emoji: '⚡', frac: 0.3 },
-  { id: 'normal', label: 'Normal', emoji: '🏁', frac: 0.15 },
-  { id: 'long', label: 'Long', emoji: '🐢', frac: 0 },
-];
 
 // Teams: 2..8 teams, split evenly with a total close to 40.
 export const TEAM_MIN = 2;
@@ -60,13 +56,6 @@ export function marbleCountFor(cfg) {
   if (cfg.look === 'months') return MONTH_COUNT;
   if (cfg.mode === 'teams') return cfg.teamCount * teamSize(cfg.teamCount);
   return cfg.soloCount;
-}
-
-/** Minimum marbles eliminated this round. Always >= 1 and <= aliveCount - 1. */
-export function minEliminations(aliveCount, speedId) {
-  const s = SPEEDS.find((x) => x.id === speedId) || SPEEDS[1];
-  const n = Math.max(1, Math.ceil(aliveCount * s.frac));
-  return Math.min(n, Math.max(1, aliveCount - 1));
 }
 
 export const MARBLE_RADIUS = 14;   // world units

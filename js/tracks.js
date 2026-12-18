@@ -421,19 +421,40 @@ function pickType(b, prev, counts, first, room, wantSpread) {
   return ok[ok.length - 1][0];
 }
 
-/** Expected pit eliminations wanted for this round (contract: about minElims - 1). */
-export function pitBudget(aliveCount, minElims) {
+/**
+ * Expected pit falls wanted this round, from how many marbles are alive. Last place is also out
+ * every round, so the round total is about expected + 1. Many marbles -> more and wider pits
+ * (DOUBLE/TRIPLE happen on their own); few -> fewer/smaller; 2-3 left -> none (clean 1v1 finale).
+ * Tuned with full-game sims in dev/R-games.mjs.
+ */
+export const DANGER = { slope: 0.35, offset: 2, cap: 8, perStage: 0.04, maxStages: 5, fill: 1, capMax: 4, skew: 0.5, wild: 0.08, wildCap: 6 };
+export function pitBudget(aliveCount) {
   const alive = Math.max(1, aliveCount | 0);
-  let E = alive <= 3 ? 0 : Math.max(0, (minElims | 0) - 1);
-  if (alive >= 10 && E < 0.5) E = 0.5; // a little danger even in "Long" games
+  const E = alive <= 3 ? 0 : Math.min(DANGER.cap, Math.max(0, DANGER.slope * (alive - DANGER.offset)));
   return { expected: E, fraction: Math.min(0.4, E / alive) };
+}
+
+/**
+ * How many pit falls before the holes "fill up" and close for the rest of this race. Keeps one
+ * unlucky clump from wiping out half the field (MEGA should be rare), while wild rounds (no cap,
+ * only with lots of marbles left) still allow the occasional MEGA ELIMINATION.
+ */
+export function pitCapFor(seedNum, aliveCount) {
+  const E = pitBudget(aliveCount).expected;
+  if (E <= 0) return 0;
+  const rng = mulberry32((seedNum ^ 0x5bd1e995) >>> 0);
+  if (aliveCount >= 12 && rng() < DANGER.wild) return DANGER.wildCap; // wild round: a MEGA is possible
+  // a random fill level so rounds vary (sometimes 1-2 out, sometimes 4-5), never above capMax
+  const top = Math.max(1, Math.min(DANGER.capMax, Math.ceil(E + DANGER.fill)));
+  return Math.max(1, Math.ceil(top * Math.pow(rng(), DANGER.skew))); // skew < 1 leans toward the top
 }
 
 function build(seedNum, opts) {
   const rng = mulberry32(seedNum);
   const b = new Builder(rng);
-  const { fraction } = pitBudget(opts.aliveCount ?? 20, opts.minElims ?? 1);
-  const stages = fraction <= 0 ? 0 : fraction < 0.09 ? 1 : fraction < 0.2 ? 2 : 3;
+  const { fraction } = pitBudget(opts.aliveCount ?? 20);
+  // more, smaller pit rows (instead of a few big ones) = steadier falls per round, fewer huge blowouts
+  const stages = fraction <= 0 ? 0 : Math.max(1, Math.min(DANGER.maxStages, Math.ceil(fraction / DANGER.perStage)));
   // big crowds shield each other from the pits (measured with A's physics): widen pits a bit for them
   const crowd = 1 + (Math.max(0, (opts.aliveCount ?? 20) - 20) / 80) * Math.max(0, 1 - 2 * fraction);
   const pStage = stages ? (1 - Math.pow(1 - fraction, 1 / stages)) * crowd : 0;
@@ -496,12 +517,13 @@ function build(seedNum, opts) {
     chute: fin.chute,
     basinPoly: fin.basinPoly,
     sections: b.sections,
-    pitExpect: pitBudget(opts.aliveCount ?? 20, opts.minElims ?? 1).expected,
+    pitExpect: pitBudget(opts.aliveCount ?? 20).expected,
+    pitCap: pitCapFor(seedNum, opts.aliveCount ?? 20),
   };
 }
 
 /**
- * generateTrack({ seed, round, themeId, aliveCount, minElims, prevSignature }) -> Track (see CONTRACT.md)
+ * generateTrack({ seed, round, themeId, aliveCount, prevSignature }) -> Track (see CONTRACT.md)
  * Same inputs -> same track. The section sequence always differs from prevSignature's.
  */
 export function generateTrack(opts = {}) {
@@ -568,7 +590,7 @@ export function buildFrame(finishY, themeId = 'sky') {
 
 /** Track -> JSON string. Runtime-only state (pegs' hitT) is reset so saved courses start clean. */
 export function serializeTrack(track) {
-  return JSON.stringify(track, (k, v) => (k === 'hitT' ? -1 : v));
+  return JSON.stringify(track, (k, v) => (k === 'hitT' ? -1 : k === 'closedT' ? undefined : v));
 }
 
 /** JSON string (or an already-parsed object) -> Track ready for physics and drawTrack. */
@@ -1263,6 +1285,19 @@ function drawDynamic(ctx, tr, th, t, y0, y1) {
       ctx.globalAlpha = 1;
     } else {
       ctx.drawImage(base.cv, p.x - S, p.y - S, S * 2, S * 2);
+    }
+  }  // holes that have "filled up" this race (physics closed them): slide a safe green lid over each
+  if (tr.closedT != null && tr.pits) {
+    const k = Math.min(1, Math.max(0, (t - tr.closedT) / 0.35));
+    const e = 1 - (1 - k) * (1 - k);
+    for (let i = 0; i < tr.pits.length; i++) {
+      const q = tr.pits[i];
+      if (q.y + q.h < y0 || q.y > y1) continue;
+      const w = q.w * e;
+      ctx.fillStyle = 'rgba(90, 225, 130, 0.9)';
+      ctx.fillRect(q.x, q.y, w, q.h);
+      ctx.strokeStyle = th.ink || '#1d2b53'; ctx.lineWidth = 3;
+      ctx.strokeRect(q.x, q.y, w, q.h);
     }
   }
 }

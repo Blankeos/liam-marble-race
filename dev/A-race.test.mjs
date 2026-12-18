@@ -22,7 +22,7 @@ globalThis.document = { createElement: () => ({ width: 0, height: 0, getContext:
 const { Race } = await import('../js/race.js');
 const { ACTIVE, FINISHED, GONE } = await import('../js/physics.js');
 const { generateTrack } = await import('../js/tracks.js');
-const { minEliminations, MARBLE_RADIUS, SEG_RADIUS } = await import('../js/config.js');
+const { MARBLE_RADIUS, SEG_RADIUS } = await import('../js/config.js');
 
 const N = Number(process.argv[2]) || 56;
 const RACES = Number(process.argv[3]) || 3;
@@ -34,7 +34,7 @@ let now = 0;
 const tick = (race, frames = 1) => { for (let f = 0; f < frames && rafQ; f++) { now += 1000 / 60; const fn = rafQ; rafQ = null; fn(now); } };
 
 for (let k = 0; k < RACES; k++) {
-  const track = generateTrack({ seed: 4242 + k * 31, round: k, themeId: 'sky', aliveCount: N, minElims: minEliminations(N, 'normal'), prevSignature: '' });
+  const track = generateTrack({ seed: 4242 + k * 31, round: k, themeId: 'sky', aliveCount: N, prevSignature: '' });
   const events = [];
   const race = new Race({ canvas, track, theme: null, marbles: mk(N), highlight: { marbleId: 100, teams: [] }, onEvent: (e) => events.push(e) });
   const w = race.world;
