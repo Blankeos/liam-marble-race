@@ -338,6 +338,7 @@ export class Race {
     for (let s = 0; s < PRESETTLE_STEPS; s++) { w.step(); w.evCount = 0; }
     for (let i = 0; i < n; i++) { w.hit[i] = 0; w.vx[i] = 0; w.vy[i] = 0; }
     w.hold = true;
+    this._interpInit();
   }
 
   /** Inner faces of the side walls at height y (falls back to the spawn rect). */
@@ -401,6 +402,42 @@ export class Race {
     else this.camX = Math.max(visW / 2, Math.min(tw - visW / 2, this.camX));
   }
 
+  // ---------- render interpolation ----------
+  // Physics runs on a fixed step (STEP). Rendering draws every marble at lerp(previous, current, alpha) with
+  // alpha = acc / STEP, so slow-mo (where most frames get 0 steps and some get 1) and 120 Hz screens stay
+  // smooth instead of hold-then-jump. During the camera + draw phase world.x/y/rot point at the interpolated
+  // arrays; the physics arrays are swapped back in before the next step.
+  _interpInit() {
+    const w = this.world, cap = w.x.length;
+    this._phX = w.x; this._phY = w.y; this._phR = w.rot;
+    this._pvX = new Float32Array(cap); this._pvY = new Float32Array(cap); this._pvR = new Float32Array(cap);
+    this._rX = new Float32Array(cap); this._rY = new Float32Array(cap); this._rR = new Float32Array(cap);
+    this._pvX.set(w.x); this._pvY.set(w.y); this._pvR.set(w.rot);
+    this._alpha = 1; this._swapped = false;
+  }
+  _interpRestore() {
+    if (!this._swapped) return;
+    const w = this.world;
+    w.x = this._phX; w.y = this._phY; w.rot = this._phR;
+    this._swapped = false;
+  }
+  _interpSave() {      // before each physics step: remember the state we're stepping from
+    this._pvX.set(this._phX); this._pvY.set(this._phY); this._pvR.set(this._phR);
+  }
+  _interpApply(alpha) {
+    const w = this.world, n = this.n, a = alpha < 0 ? 0 : alpha > 1 ? 1 : alpha, b = 1 - a;
+    const cx = this._phX, cy = this._phY, cr = this._phR, px = this._pvX, py = this._pvY, pr = this._pvR;
+    const rx = this._rX, ry = this._rY, rr = this._rR;
+    for (let i = 0; i < n; i++) {
+      const dx = cx[i] - px[i], dy = cy[i] - py[i];
+      if (dx * dx + dy * dy > 3600) { rx[i] = cx[i]; ry[i] = cy[i]; rr[i] = cr[i]; continue; } // teleport: no smear
+      rx[i] = px[i] * b + cx[i] * a; ry[i] = py[i] * b + cy[i] * a; rr[i] = pr[i] * b + cr[i] * a;
+    }
+    this._alpha = a;
+    w.x = rx; w.y = ry; w.rot = rr;
+    this._swapped = true;
+  }
+
   // ---------- loop ----------
   _frame(now) {
     if (this.destroyed || this._paused) return;
@@ -413,12 +450,14 @@ export class Race {
     if (this._beat && !this._beat.rm) this.timeScale = 1 - (1 - BEAT_LOW) * beatK(this._beat.t);   // exact ramp, any fps
     else this.timeScale += (this._targetTimeScale() - this.timeScale) * Math.min(1, dt * 5);
     // before start() the sim keeps ticking at 1x so spinners turn and the marbles rest on the gate
+    this._interpRestore();
     const simOn = this.running || this.world.gateOn;
     const sdt = simOn ? dt * (this.running ? this.speed * this.timeScale : 1) : 0;
     if (simOn) {
       this.acc += sdt;
       let steps = 0;
       while (this.acc >= STEP && steps < MAX_STEPS_PER_FRAME) {
+        this._interpSave();
         this.world.step();
         this.acc -= STEP;
         steps++;
@@ -434,6 +473,7 @@ export class Race {
       }
       if (this.running) this.director.record();
     }
+    if (!this.destroyed) this._interpApply(simOn ? this.acc / STEP : 1);
     if (this.gateAnim >= 0 && this.gateAnim <= 1) this.gateAnim += (dt * this.speed) / GATE_OPEN_TIME;
     if (this._hitsOn || this._hitsBegin()) {
       try { HITS.frame(this.running && !this.doneEmitted); } catch (e) { this._hitsFail(e); }
@@ -930,7 +970,7 @@ export class Race {
 
     ctx.setTransform(S, 0, 0, S, ox, oy);
     try {
-      drawTrack(ctx, this.track, this.theme, w.t);
+      drawTrack(ctx, this.track, this.theme, w.t - (1 - this._alpha) * STEP);
     } catch (err) {
       if (!this._trackErr) { this._trackErr = true; console.error('[race] drawTrack failed', err); }
     }
