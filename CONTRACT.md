@@ -225,5 +225,41 @@ export const audio = {
 - Race: `focusWinner(id, { zoom = 2.2, hold = 1.7, slowmo = 0.6, label = true, big = false }): Promise`. Eases the camera over ~0.6 s onto the marble (zoom 1.8–2.5×, or bigger with `big`), keeps it centered while it rolls, applies slight slow-mo, draws a spotlight or glow ring plus a label (flag and name) next to it, holds, then resolves. prefers-reduced-motion means a gentler, faster zoom.
 - Tournament: when a heat, semi or finale race is decided, `await race.focusWinner(winnerId)` before the "<COUNTRY> WINS" banner, then go back to the bracket. The champion uses `big: true` plus confetti.
 
+## 🛠 Create mode: track editor (added later)
+Liam: "press create to create your own blocks, circles, and etc." The start screen's `#slot-create` gets a big **Create** button (icon `create`), which opens a touch-first track editor. You build a course, test it, save it, and race the full game on it.
+
+**Owners:** **X (editor UI)** owns `js/editor.js`, `css/editor.css` and `dev/X-*`. **Y (compile, storage, integration)** owns `js/custom.js` and the wiring in `js/tracks.js`, `js/main.js`, `js/ui.js`, `index.html`, `css/style.css` and `sw.js`, plus `dev/Y-*`.
+
+**CustomDoc** (plain JSON, what the editor edits and saves):
+```js
+{ v: 1, id: 'c_<base36>', name: string, created: ms, updated: ms,
+  themeId: 'sky'|'space'|'candy'|'algodoo',
+  finishY: number,          // where the finish line sits (world units, y down). 1400..5000. Course area is y 330..finishY
+  pieces: Piece[],
+  thumb?: string }          // small JPEG data URL (~96x160), made by the editor on save
+Piece = { id: string, type, x, y, rot /*radians*/, ...size }
+  'block'   { w, h }           // solid rectangle (w 40..400, h 24..200) → collides on its 4 edges; drawn as a filled chunky block
+  'ramp'    { len }            // a bar (len 80..700) → segment kind 'ramp'
+  'peg'     { r }              // circle (r 10..70) → peg kind 'peg'
+  'bumper'  { r }              // bouncy circle (r 18..50) → peg kind 'bumper'
+  'spinner' { len, speed }     // rotating bar (len 80..360, speed -4..4 rad/s; the sign is the direction), angle0 = rot
+  'funnel'  { w, gap, depth }  // V of two segments (w 200..900 top width, gap 70..200 bottom opening, depth 80..400) → kind 'funnel', rotation ignored
+  'hole'    { w, h }           // pit rect centered at x,y (w 60..300, h 40..160); marbles that fall in are OUT; rotation ignored
+```
+- World is 1000 wide. Inner side walls sit at x=18 and x=982, so pieces stay within about x 25..975. Spawn and the start gate are at the top (y 30..300) and are added automatically. Pieces must stay below y 330 and above finishY − 40.
+- **js/custom.js (Y):**
+  - `compileCustom(doc): Track` returns a NEW Track every call, ready for Race and drawTrack. It adds the side walls, spawn, gate area and bunting, then the same finish funnel, chute and basin as generated tracks, built at doc.finishY, and passes `themeId`. Blocks become 4 wall segments tagged `tag: 'block'` plus a draw-only `track.blocks: [{x, y, w, h, rot}]` that drawTrack fills (theme colors, outline, gloss like other obstacles). Signature: `'custom:' + doc.id + ':' + doc.updated`.
+  - `listCustom(): CustomDoc[]` (newest first), `getCustom(id)`, `saveCustom(doc)` (sets `updated`, returns the doc), `deleteCustom(id)`, `newDoc(templateId?)`, `TEMPLATES: [{ id, name, doc }]`. There are 4 kid-friendly starter courses, e.g. "Peg Party", "Zig Zag", "Spinner Storm" and "Danger Holes".
+  - localStorage key `mr.customTracks`, guarded so quota errors show a toast and never crash.
+- **Theme id for custom courses:** cfg.theme = `'custom:<id>'`. The setup's "Where to play" shows a **My tracks** row (thumbnail and name) after the 4 themes, only when some exist. When cfg.theme is custom, every round uses `compileCustom(doc)` (same course each round) and draws with `THEMES[doc.themeId]`.
+- **js/editor.js (X):** `openEditor({ app, docId?, onExit(), onRace(doc) })`. Its own screen inside #app (hide the other screens; restore them on exit) with the sky behind it and the corner sound controls still visible. Includes:
+  - A palette of the 7 piece types plus a finish line handle (drag it to set finishY).
+  - Tap a piece type, then tap or drag on the course to place it. Drag to move, a resize handle and a rotate handle on the selected piece, pinch to resize, a delete button, undo/redo, Clear all (with confirm), duplicate, and snap-to-grid (on by default, 25 units).
+  - Pan by dragging empty space with 2 fingers, or a scroll bar. Zoom in/out buttons.
+  - Name the track. Save, then a list of My tracks where you load, delete or start new from a template.
+  - **Test** drops 6 marbles on the course right now, using a real `Race` on an editor canvas with GET READY skipped, and you can go back to editing. **Race it!** saves, then calls `onRace(doc)`.
+  - Main wires `onRace(doc)` to setup with `cfg.theme = 'custom:'+doc.id` preselected, then the normal flow (setup, pick, GET READY, race, eliminations, winner).
+- Same look as the rest of the game: Phosphor icons through `icon()` (new editor aliases: block, peg, ramp, spinner, bumper, hole, funnel, finish, trash, undo, redo, grid, move, save, open, duplicate, snap, zoom-in, zoom-out, length, template), NO emojis as UI, Lilita One / Nunito, the bevel rule, and buttons ≥ 44px. Touch-first: pointer events, `touch-action: none` on the editor canvas.
+
 ## Flow (B implements in main.js)
 start → (Play | setup) → ready → loop { generateTrack → new Race → countdown → start → 'done' → resolveRound → race.eliminate(eliminated) + callout(count) → round screen (auto-continue after ~3 s, or tap Next) } → winner.
