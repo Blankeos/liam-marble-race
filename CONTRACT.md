@@ -263,3 +263,10 @@ Piece = { id: string, type, x, y, rot /*radians*/, ...size }
 
 ## Flow (B implements in main.js)
 start → (Play | setup) → ready → loop { generateTrack → new Race → countdown → start → 'done' → resolveRound → race.eliminate(eliminated) + callout(count) → round screen (auto-continue after ~3 s, or tap Next) } → winner.
+
+## 📅 Months look + Countries default (added later)
+- **Countries (`look: 'flags'`) is the default look** everywhere (quick Play, Custom race). `loadCfg` moves settings saved before this (no `cfgV: 2`) to Countries once.
+- **Months** (`look: 'months'`): always **12 marbles**, one per month (`js/months.js`: `MONTHS`, `MONTH_PAINTERS`, `monthTeams`). Each month is a festive design drawn with canvas shapes (Jan fireworks, Feb heart, Mar shamrock, Apr Easter egg, May flower, Jun sun, Jul beach ball, Aug watermelon, Sep maple leaf, Oct jack-o'-lantern, Nov acorn, Dec Christmas tree).
+- Month marbles reuse the flag pipeline: their codes `'M01'..'M12'` are registered in `flags.js`'s table, so `MarbleInfo.flag = 'M12'` paints the design over the whole sphere everywhere flags are painted (juice, race labels, UI). `MarbleInfo.month` = month index 0..11. `label` is ''.
+- Solo: the 12 months race (the marble-count row is hidden). Teams: 12 split evenly, so only 2, 3, 4 or 6 teams (`config.validTeamCount`, `teamSizeFor`, `MONTH_TEAM_COUNTS`). Picking Months defaults to **4 seasons** (Winter Dec–Feb, Spring, Summer, Autumn); 2 = Cold/Warm months, 3 = thirds, 6 = pairs. In teams, trails use the team color.
+- Winner screen for a month: "DECEMBER WINS!".

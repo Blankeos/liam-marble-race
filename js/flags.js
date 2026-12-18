@@ -7,6 +7,11 @@
 // Flags are simplified but recognizable, and designed to read well inside a circle (marbles):
 // emblems sit a bit closer to the middle than on the real flag. paintFlag caches each flag per
 // pixel size in an offscreen canvas, so after the first call it is a single drawImage.
+//
+// Month marbles (months.js, codes 'M01'..'M12') are registered in the same table, so anything that
+// paints a flag (juice marbles, race labels, UI flag balls) paints a month design for those codes.
+
+import { MONTH_PAINTERS } from './months.js';
 
 export const COUNTRIES = [
   { code: 'JP', name: 'Japan', trail: '#e60026' },
@@ -591,6 +596,7 @@ const FLAGS = {
     star(g, w * 0.75, h * 0.75, m * 0.1, '#d21034');
   },
 };
+Object.assign(FLAGS, MONTH_PAINTERS);
 
 function hashHue(code) {
   let hsh = 0;

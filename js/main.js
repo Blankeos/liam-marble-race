@@ -8,7 +8,7 @@
 //     target = a Race (pause/resume) or { pause(), resume(), restart?(), exit?() }. While a target is
 //     attached the corner shows the pause button and the pause overlay drives it (Restart / Exit only if provided).
 
-import { DEFAULT_CONFIG, minEliminations, marbleCountFor, TEAM_MIN, TEAM_MAX } from './config.js';
+import { DEFAULT_CONFIG, minEliminations, marbleCountFor, TEAM_MIN, TEAM_MAX, validTeamCount } from './config.js';
 import * as ui from './ui.js';
 import * as uisfx from './uisfx.js';
 
@@ -62,7 +62,9 @@ function loadCfg() {
   let c = null;
   try { c = JSON.parse(localStorage.getItem(CFG_KEY) || 'null'); } catch (e) { /* ignore */ }
   const out = c && typeof c === 'object' ? { ...DEFAULT_CONFIG, ...c } : { ...DEFAULT_CONFIG };
-  out.teamCount = Math.max(TEAM_MIN, Math.min(TEAM_MAX, Number(out.teamCount) || TEAM_MIN));
+  // v2: Countries became the default look; settings saved before that switch to it once.
+  if (!c || c.cfgV !== 2) { out.look = DEFAULT_CONFIG.look; out.cfgV = 2; }
+  out.teamCount = validTeamCount(out, Math.max(TEAM_MIN, Math.min(TEAM_MAX, Number(out.teamCount) || TEAM_MIN)));
   return out;
 }
 function saveCfg(c) {

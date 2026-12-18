@@ -1,5 +1,6 @@
 // Marble identities: names, colors, labels (owner: C). Pure, deterministic, no DOM.
-import { marbleCountFor, TEAM_MIN, TEAM_MAX } from './config.js';
+import { marbleCountFor, TEAM_MIN, TEAM_MAX, validTeamCount } from './config.js';
+import { MONTHS, monthTeams } from './months.js';
 
 // Countries come from E's flags.js (so `flag` codes match paintFlag). Guarded: if flags.js is
 // missing or fails to load, the fallback list below is used and nothing else breaks.
@@ -84,6 +85,12 @@ function teamCountOf(cfg) {
 export function teamInfo(cfg) {
   if (!cfg || cfg.mode !== 'teams') return [];
   const look = cfg.look || 'colors';
+  if (look === 'months') {
+    // seasons (4) or even splits of the year; the team disc shows its first month
+    return monthTeams(validTeamCount(cfg, cfg.teamCount)).map((t, index) => ({
+      index, name: t.name, color: t.color, label: '', flag: MONTHS[t.months[0]].code, trail: t.color,
+    }));
+  }
   return TEAMS.slice(0, teamCountOf(cfg)).map((t, index) => {
     const info = { index, name: t.fun, color: t.color, label: look === 'emojis' ? t.emoji : '' };
     if (look === 'flags') {
@@ -102,6 +109,26 @@ export function makeMarbles(cfg) {
   const n = marbleCountFor(cfg);
   const look = cfg.look || 'colors';
   const out = [];
+  if (look === 'months') {
+    // 12 marbles, one per month, each with its own design (painted through the flag pipeline).
+    // Teams: every marble keeps its month design; the trail shows the team color.
+    const teams = cfg.mode === 'teams' ? monthTeams(validTeamCount(cfg, cfg.teamCount)) : null;
+    const teamOf = new Map();
+    if (teams) teams.forEach((t, ti) => t.months.forEach((mi) => teamOf.set(mi, ti)));
+    const order = teams ? teams.flatMap((t) => t.months) : MONTHS.map((_, i) => i);
+    // interleave teams in the spawn (like other looks) so they start mixed
+    const spawnOrder = teams ? interleave(teams.map((t) => t.months)) : order;
+    for (let id = 0; id < n; id++) {
+      const mi = spawnOrder[id % spawnOrder.length];
+      const mo = MONTHS[mi];
+      const team = teams ? teamOf.get(mi) : null;
+      out.push({
+        id, name: mo.name, color: mo.color, label: '', team,
+        flag: mo.code, trail: teams ? teams[team].color : mo.trail, month: mi,
+      });
+    }
+    return out;
+  }
   if (cfg.mode === 'teams') {
     const k = teamCountOf(cfg);
     const teams = teamInfo(cfg);
@@ -129,5 +156,12 @@ export function makeMarbles(cfg) {
       out.push({ id, name: id < COLORS.length ? name : `${name} ${Math.floor(id / COLORS.length) + 1}`, color, label: '', team: null });
     }
   }
+  return out;
+}
+
+function interleave(lists) {
+  const out = [];
+  const max = Math.max(...lists.map((l) => l.length));
+  for (let i = 0; i < max; i++) for (const l of lists) if (i < l.length) out.push(l[i]);
   return out;
 }

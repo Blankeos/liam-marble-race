@@ -1,0 +1,47 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="../css/fonts.css">
+<title>Months marbles</title>
+<style>
+  html,body{margin:0;background:linear-gradient(#4fc3ff,#bfe9ff);font-family:'Nunito',sans-serif;color:#1d2b53}
+  h1{font-family:'Lilita One',sans-serif;font-size:44px;text-align:center;margin:18px 0 6px;color:#fff;-webkit-text-stroke:2px #1d2b53;paint-order:stroke}
+  canvas{display:block;margin:0 auto}
+</style></head>
+<body>
+<h1>The 12 Months</h1>
+<canvas id="c"></canvas>
+<script type="module">
+import { Juice } from '../js/juice.js';
+import { makeMarbles } from '../js/looks.js';
+await document.fonts.ready;
+await Promise.all([document.fonts.load("40px 'Lilita One'"), document.fonts.load("800 20px 'Nunito'")]);
+await import('../js/flags.js');
+await new Promise((r) => setTimeout(r, 100));
+const marbles = makeMarbles({ mode: 'solo', look: 'months', soloCount: 20, teamCount: 2 });
+const juice = new Juice();
+const cv = document.getElementById('c');
+const W = Math.min(innerWidth, 820), H = 900;
+const dpr = Math.min(2, devicePixelRatio || 1);
+cv.width = W * dpr; cv.height = H * dpr; cv.style.width = W + 'px'; cv.style.height = H + 'px';
+const ctx = cv.getContext('2d');
+function draw() {
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, W, H);
+  const cols = 4, cw = W / cols;
+  marbles.forEach((m, i) => {
+    const x = cw * (i % cols) + cw / 2, y = 95 + Math.floor(i / cols) * 190;
+    juice.drawMarble(ctx, m, { x, y, r: 62, vx: 0, vy: 0, rot: 0, highlighted: false });
+    ctx.font = "24px 'Lilita One'"; ctx.textAlign = 'center';
+    ctx.lineWidth = 5; ctx.strokeStyle = '#1d2b53'; ctx.fillStyle = '#fff';
+    ctx.strokeText(m.name, x, y + 92); ctx.fillText(m.name, x, y + 92);
+  });
+  // game-size row
+  marbles.forEach((m, i) => {
+    juice.drawMarble(ctx, m, { x: 40 + i * ((W - 80) / 11), y: 650 + 160, r: 16, vx: 0, vy: 0, rot: 0.4, highlighted: false });
+  });
+  ctx.font = "800 18px 'Nunito'"; ctx.fillStyle = '#1d2b53';
+  ctx.fillText('race size', W / 2, 860);
+}
+let n = 0; (function loop() { juice.update(1 / 60); draw(); if (n++ < 30) requestAnimationFrame(loop); else document.body.dataset.ready = '1'; })();
+</script>
+</body></html>
