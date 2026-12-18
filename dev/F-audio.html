@@ -46,6 +46,11 @@
   <div class="row" style="margin-top:10px">
     <label class="slider">Intensity <input id="int" type="range" min="0" max="1" step="0.01" value="0"> <span id="intv">0.00</span></label>
   </div>
+  <div class="row" style="margin-top:10px">
+    <label class="slider">Music vol <input id="mvol" type="range" min="0" max="1" step="0.01"> <span id="mvolv"></span></label>
+    <label class="slider">SFX vol <input id="svol" type="range" min="0" max="1" step="0.01"> <span id="svolv"></span></label>
+    <button id="pause">⏸ Pause music</button>
+  </div>
 
   <h2>Fanfare + stingers</h2>
   <div class="row">
@@ -89,26 +94,33 @@
   for (const b of document.querySelectorAll('[data-st]')) b.onclick = () => { audio.unlock(); audio.stinger(b.dataset.st); };
   for (const b of document.querySelectorAll('[data-co]')) b.onclick = () => { audio.unlock(); audio.callout(+b.dataset.co); };
   $('#fanfare').onclick = () => { audio.unlock(); audio.fanfare(); };
+  const vols = () => { $('#mvol').value = audio.musicVolume; $('#svol').value = audio.sfxVolume; $('#mvolv').textContent = audio.musicVolume.toFixed(2); $('#svolv').textContent = audio.sfxVolume.toFixed(2); };
+  vols();
+  $('#mvol').oninput = (e) => { audio.setMusicVolume(+e.target.value); vols(); };
+  $('#svol').oninput = (e) => { audio.setSfxVolume(+e.target.value); vols(); audio.unlock(); audio.stinger('hit'); };
+  $('#pause').onclick = () => { if (audio.paused) audio.resumeMusic(); else audio.pauseMusic(); $('#pause').textContent = audio.paused ? '▶ Resume music' : '⏸ Pause music'; };
   $('#int').oninput = (e) => { audio.setIntensity(+e.target.value); $('#intv').textContent = (+e.target.value).toFixed(2); };
 
   // Offline check: every theme, stinger and callout rendered into an OfflineAudioContext.
   const CASES = [
-    ['menu', 16.5], ['race', 13], ['race', 13, { intensity: 1 }], ['race-ramp', 20], ['finale', 15],
+    ['menu', 16.5], ['race', 13], ['race', 13, { intensity: 1 }], ['race-ramp', 20], ['race', 18, { ramp: [0.3, 1] }], ['finale', 15],
     ['fanfare', 4], ['stinger:womp', 2.5], ['stinger:airhorn', 1.6], ['stinger:bassdrop', 2.3], ['stinger:riser', 1.8], ['stinger:fill', 2],
     ['callout:1', 1], ['callout:2', 1.8], ['callout:3', 2.6], ['callout:5', 3.8], ['callout:6', 4.6],
-    ['race+callout:6', 6, { intensity: 1 }], ['race+callout:3', 4, { intensity: 0.5 }], ['finale+fanfare', 5], ['menu+stinger:womp', 4],
+    ['race+callout:6', 6, { intensity: 1 }], ['race+callout:6', 6, { intensity: 1, musicVol: 1, sfxVol: 1 }], ['race+callout:3', 4, { intensity: 0.5 }], ['finale+fanfare', 5], ['menu+stinger:womp', 4],
   ];
   async function runTests() {
     const rows = [];
     for (const [what, sec, opt = {}] of CASES) {
       const raw = await audio._render(what, sec, { ...opt, clip: false });   // before the soft clipper
       const fin = await audio._render(what, sec, { ...opt, clip: true });    // what the speaker gets
-      const ok = fin.peak > 0.01 && fin.peak < 1 && fin.nan === 0 && raw.nan === 0 && fin.rms > 0.005;
-      rows.push({ what: what + (opt.intensity ? ' @I=' + opt.intensity : ''), sec, rawPeak: raw.peak, peak: fin.peak, rms: fin.rms, ms: fin.ms, hotPct: fin.hotPct, nan: fin.nan + raw.nan, finalI: fin.finalI, ok });
+      // peak must stay <= -1 dBFS (0.89) after the limiter + clipper
+      const ok = fin.peak > 0.01 && fin.peak <= 0.89 && fin.nan === 0 && raw.nan === 0 && fin.rms > 0.005;
+      const tag = (opt.intensity ? ' @I=' + opt.intensity : '') + (opt.ramp ? ' ramp ' + opt.ramp.join('→') : '') + (opt.musicVol ? ' vol 1/1' : '');
+      rows.push({ what: what + tag, sec, rawPeak: raw.peak, peak: fin.peak, peakDb: fin.peakDb, lufs: fin.lufs, stMax: fin.stMax, rms: fin.rms, ms: fin.ms, hotPct: fin.hotPct, nan: fin.nan + raw.nan, finalI: fin.finalI, ok });
     }
     window.__F_RESULTS = rows;
-    $('#out').innerHTML = '<table><tr><th>case</th><th>sec</th><th>raw peak</th><th>peak</th><th>rms</th><th>% &gt;0.7</th><th>NaN</th><th>render ms</th><th>ok</th></tr>' +
-      rows.map((r) => `<tr class="${r.ok ? '' : 'bad'}"><td>${r.what}</td><td>${r.sec}</td><td>${r.rawPeak}</td><td>${r.peak}</td><td>${r.rms}</td><td>${r.hotPct}</td><td>${r.nan}</td><td>${r.ms}</td><td>${r.ok ? '✅' : '❌'}</td></tr>`).join('') + '</table>';
+    $('#out').innerHTML = '<table><tr><th>case</th><th>sec</th><th>raw peak</th><th>peak</th><th>peak dBFS</th><th>LUFS</th><th>max short-term</th><th>rms</th><th>% &gt;0.7</th><th>NaN</th><th>render ms</th><th>ok</th></tr>' +
+      rows.map((r) => `<tr class="${r.ok ? '' : 'bad'}"><td>${r.what}</td><td>${r.sec}</td><td>${r.rawPeak}</td><td>${r.peak}</td><td>${r.peakDb}</td><td>${r.lufs}</td><td>${r.stMax}</td><td>${r.rms}</td><td>${r.hotPct}</td><td>${r.nan}</td><td>${r.ms}</td><td>${r.ok ? '✅' : '❌'}</td></tr>`).join('') + '</table>';
     return rows;
   }
   window.runTests = runTests;

@@ -125,12 +125,12 @@ class Tournament {
       this.hidden.push([el, el.style.display]);
       el.style.display = 'none';
     }
-    this.root = h('div', { class: 'tny' + (reduced() ? ' tny-reduce' : '') });
+    this.root = h('div', { class: 'tny' + (reduced() ? ' tny-reduce' : ''), lang: 'en' });
     this.stage = h('div', { class: 'tny-stage' });
     this.exitBtn = h('button', { class: 'tny-icon tny-exit', 'aria-label': 'Exit tournament', onclick: () => this.askExit() }, '✖');
     this.root.append(this.stage, this.exitBtn);
     this.app.appendChild(this.root);
-    const onResize = () => { if (this.board) this.layoutBoard(); };
+    const onResize = () => { this.measureCorner(); if (this.board) this.layoutBoard(); };
     window.addEventListener('resize', onResize);
     this.cleanups.push(() => window.removeEventListener('resize', onResize));
   }
@@ -172,6 +172,7 @@ class Tournament {
     for (const t of this.timers) clearTimeout(t);
     this.timers.clear();
     if (this.boardTimer) clearInterval(this.boardTimer);
+    this.detachPause();
     if (this.race) { try { this.race.destroy(); } catch (e) { /* ignore */ } this.race = null; }
     for (const f of this.cleanups) { try { f(); } catch (e) { /* ignore */ } }
     for (const rej of this.abortWaiters) rej(ABORT);
@@ -224,6 +225,7 @@ class Tournament {
     if (this.boardTimer) { clearInterval(this.boardTimer); this.boardTimer = null; }
     el.classList.add('tny-scr', 'tny-in');
     this.stage.replaceChildren(el);
+    this.measureCorner();
     return el;
   }
 
@@ -494,7 +496,23 @@ class Tournament {
     return { canvas };
   }
 
+  /** The game's always-visible sound/pause corner (B, #hud-corner): keep our top-right clear of it. */
+  measureCorner() {
+    const c = document.getElementById('hud-corner');
+    let w = 0;
+    let bottom = 0;
+    try {
+      const r = c && getComputedStyle(c).display !== 'none' ? c.getBoundingClientRect() : null;
+      if (r && r.width > 0) { w = Math.ceil(window.innerWidth - r.left) + 10; bottom = Math.ceil(r.bottom); }
+    } catch (e) { /* ignore */ }
+    if (this.root) {
+      this.root.style.setProperty('--corner-w', w + 'px');
+      this.root.style.setProperty('--corner-h', bottom + 'px');
+    }
+  }
+
   soundButtons() {
+    if (document.getElementById('hud-corner')) return []; // the game's corner already has 🎵 / 🔊
     const a = this.M.audio;
     const out = [];
     if (a && 'musicOn' in a) {
@@ -667,13 +685,35 @@ class Tournament {
     else await this.guard(this.fx('countdown'));
     this.check();
     this.race.start();
+    this.attachPause();
     const done = await this.guard(donePromise);
     clearInterval(this.boardTimer); this.boardTimer = null;
     this.renderBoard(true);
     return done;
   }
 
+  /** Let the game's ⏸ button (B: window.__smrPause) pause our race. */
+  attachPause() {
+    this.detachPause();
+    const P = window.__smrPause;
+    if (!P || typeof P.attach !== 'function' || !this.race) return;
+    const r = this.race;
+    const target = {
+      pause: () => { try { r.pause ? r.pause() : (r.running = false); } catch (e) { /* ignore */ } },
+      resume: () => { try { r.resume ? r.resume() : (r.running = true); } catch (e) { /* ignore */ } },
+      exit: () => this.exit(),
+    };
+    try { this.pauseDetach = P.attach(target) || (() => P.detach(target)); } catch (e) { this.pauseDetach = null; }
+    requestAnimationFrame(() => this.measureCorner());
+  }
+  detachPause() {
+    const d = this.pauseDetach;
+    this.pauseDetach = null;
+    if (d) { try { d(); } catch (e) { /* ignore */ } }
+  }
+
   endRace() {
+    this.detachPause();
     if (this.race) { try { this.race.destroy(); } catch (e) { /* ignore */ } this.race = null; }
     if (this.boardTimer) { clearInterval(this.boardTimer); this.boardTimer = null; }
   }

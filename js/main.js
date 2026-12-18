@@ -346,6 +346,7 @@ async function goTournament() {
   }
   ui.hideScreens();
   inTournament = true;
+  wantMusic = null; // the tournament drives the music itself
   let exited = false;
   const onExit = () => {
     if (exited) return;

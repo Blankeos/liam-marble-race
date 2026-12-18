@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>F — audio previews (offline render → WAV)</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 16px; color: #1d2b53; background: #eef7ff; }
+  button { font: inherit; font-size: 16px; padding: 10px 14px; margin: 4px; border-radius: 10px; border: 2px solid #1d2b53; background: #fff; }
+  table { border-collapse: collapse; margin-top: 10px; background: #fff; }
+  td, th { border: 1px solid #1d2b53; padding: 3px 8px; text-align: right; }
+  td:first-child { text-align: left; }
+  a { display: inline-block; margin: 4px 8px; }
+</style>
+</head>
+<body>
+<h1>Audio previews</h1>
+<p>Renders each preview clip offline (exactly the game's engine, default volumes), shows loudness, and offers a WAV download.</p>
+<div><button id="all">Render all previews</button></div>
+<div id="links"></div>
+<div id="out"></div>
+<script type="module">
+  import { audio } from '../js/audio.js';
+
+  // name → [what, seconds, opts]
+  const CLIPS = {
+    '1-menu': ['menu', 18, {}],
+    '2-race': ['race', 18, { ramp: [0.3, 1] }],
+    '3-finale': ['finale', 18, {}],
+    '4-victory': ['fanfare', 5.2, {}],
+    '5-callouts': ['race', 18, { intensity: 0.6, events: [[1.0, 'callout:1'], [3.0, 'callout:2'], [5.6, 'callout:3'], [9.0, 'callout:5'], [14.2, 'stinger:womp']] }],
+  };
+
+  function wav16(buf) {
+    const ch = buf.numberOfChannels, n = buf.length, sr = buf.sampleRate;
+    const data = new DataView(new ArrayBuffer(44 + n * ch * 2));
+    const str = (o, s) => { for (let i = 0; i < s.length; i++) data.setUint8(o + i, s.charCodeAt(i)); };
+    str(0, 'RIFF'); data.setUint32(4, 36 + n * ch * 2, true); str(8, 'WAVE');
+    str(12, 'fmt '); data.setUint32(16, 16, true); data.setUint16(20, 1, true); data.setUint16(22, ch, true);
+    data.setUint32(24, sr, true); data.setUint32(28, sr * ch * 2, true); data.setUint16(32, ch * 2, true); data.setUint16(34, 16, true);
+    str(36, 'data'); data.setUint32(40, n * ch * 2, true);
+    const chans = []; for (let c = 0; c < ch; c++) chans.push(buf.getChannelData(c));
+    let o = 44;
+    for (let i = 0; i < n; i++) for (let c = 0; c < ch; c++) {
+      const x = Math.max(-1, Math.min(1, chans[c][i]));
+      // TPDF dither, then round to 16 bit
+      const d = (Math.random() - Math.random()) / 32768;
+      data.setInt16(o, Math.max(-32768, Math.min(32767, Math.round((x + d) * 32767))), true); o += 2;
+    }
+    return new Uint8Array(data.buffer);
+  }
+  function b64(bytes) {
+    let s = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    return btoa(s);
+  }
+
+  window.__wav = {};
+  window.__stats = {};
+  async function renderClip(name) {
+    const [what, sec, opts] = CLIPS[name];
+    const r = await audio._render(what, sec, { ...opts, keep: true });
+    const bytes = wav16(r.buffer);
+    window.__wav[name] = b64(bytes);
+    delete r.buffer;
+    window.__stats[name] = r;
+    const a = document.createElement('a');
+    a.id = 'dl-' + name; a.download = name + '.wav'; a.textContent = name + '.wav';
+    a.href = URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' }));
+    document.getElementById('links').appendChild(a);
+    return { ...r, b64len: window.__wav[name].length };
+  }
+  window.renderClip = renderClip;
+  window.wavChunk = (name, i, size = 400000) => window.__wav[name].slice(i * size, (i + 1) * size);
+  window.CLIPS = CLIPS;
+  document.getElementById('all').onclick = async () => {
+    const rows = [];
+    for (const k of Object.keys(CLIPS)) rows.push([k, await renderClip(k)]);
+    document.getElementById('out').innerHTML = '<table><tr><th>clip</th><th>LUFS</th><th>max short-term</th><th>peak dBFS</th><th>NaN</th></tr>' +
+      rows.map(([k, r]) => `<tr><td>${k}</td><td>${r.lufs}</td><td>${r.stMax}</td><td>${r.peakDb}</td><td>${r.nan}</td></tr>`).join('') + '</table>';
+  };
+</script>
+</body>
+</html>

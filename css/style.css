@@ -688,7 +688,7 @@ input { font-family: inherit; -webkit-user-select: text; user-select: text; }
   align-items: center;
   gap: 4px;
   font-size: clamp(13px, 2vmin, 18px);
-  max-width: 110px;
+  max-width: 136px;
   animation: out-in .5s var(--ease-pop) both;
   animation-delay: calc(var(--i) * 90ms);
 }
@@ -717,7 +717,7 @@ input { font-family: inherit; -webkit-user-select: text; user-select: text; }
   line-clamp: 2;
   overflow: hidden;
 }
-.out-chip.mine .chip-name { background: var(--pink); color: #fff; border-radius: 999px; padding: 0 8px; }
+.out-chip.mine .chip-name { background: var(--pink); color: #fff; border-radius: 12px; padding: 1px 8px; }
 @keyframes out-in { from { transform: scale(0) rotate(-30deg); opacity: 0; } }
 
 .big-left {
@@ -926,9 +926,24 @@ input { font-family: inherit; -webkit-user-select: text; user-select: text; }
    team stepper, up to 8 team cards, settings
    ===================================================================== */
 
-/* screens keep clear of the always-visible corner controls (top-right) */
+/* screens keep clear of the always-visible corner controls (top-right):
+   portrait → room above, landscape → room at the sides (height is precious there) */
 .screen:not(.screen-race):not(#screen-start) {
   padding-top: calc(var(--sat) + var(--pad) + var(--corner-h, 56px) + 6px);
+}
+@media (orientation: landscape) {
+  .screen:not(.screen-race):not(#screen-start) {
+    padding-top: calc(var(--sat) + var(--pad));
+    padding-left: calc(var(--sal) + var(--pad) + var(--corner-w, 120px));
+    padding-right: calc(var(--sar) + var(--pad) + var(--corner-w, 120px));
+  }
+  .ready-panel.teams .screen-title { font-size: clamp(26px, 5vmin, 46px); margin-bottom: .2em; }
+  .ready-panel.teams .hint { margin-bottom: .5em; }
+  .ready-panel.teams .players { margin-bottom: 6px; }
+  .ready-panel.teams .name-row { margin: 2px 0 8px; }
+  .ready-panel.teams .name-input { padding: 6px 14px; }
+  .team-cards.many { row-gap: 30px; padding-top: 24px; }
+  .team-cards.many .team-card { min-height: clamp(118px, 15vmin, 170px); padding-top: 30px; }
 }
 
 /* ---------- start ---------- */
@@ -1244,3 +1259,9 @@ input { font-family: inherit; -webkit-user-select: text; user-select: text; }
 .step-sign.step-minus::after { display: none; }
 .step-sign.step-plus::after { transform: rotate(90deg); }
 .step-btn { display: flex; align-items: center; justify-content: center; padding: 0; }
+@media (max-width: 500px) {
+  .hud-teams { gap: 4px; }
+  .hud-teams .team-pill { font-size: 13px; padding: 2px 7px 2px 3px; gap: 3px; border-width: 2px; box-shadow: 0 3px 0 var(--ink); }
+  .hud-teams .team-pill .tdot { border-width: 2px; }
+  .hud-teams .team-pill .tplayer { max-width: 6.4em; padding: 0 4px; font-size: .74em; }
+}
