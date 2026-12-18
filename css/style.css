@@ -1263,3 +1263,10 @@ input { font-family: inherit; -webkit-user-select: text; user-select: text; }
     line-height: 1;
   }
 }
+
+/* exit/close round button: chunky white X with ink outline, pink bevel matching the face */
+.btn-exit { box-shadow: 0 5px 0 #b3285f; }
+.btn-exit.pressed { box-shadow: 0 1px 0 #b3285f; }
+.btn-icon.btn-exit { color: var(--ink); }
+.btn-icon.btn-exit .ic { font-size: 30px; }
+.btn-icon.btn-exit .ic svg path { stroke: var(--ink); stroke-width: 14px; stroke-linejoin: round; }

@@ -10,6 +10,7 @@
 
 import { DEFAULT_CONFIG, minEliminations, marbleCountFor, TEAM_MIN, TEAM_MAX } from './config.js';
 import * as ui from './ui.js';
+import * as uisfx from './uisfx.js';
 
 const params = new URLSearchParams(location.search);
 // ?stub          → every other module is mocked (see STUBS section at the bottom)
@@ -196,7 +197,7 @@ function openSettings() {
     sfxVol: (v) => {
       setVol('sfx', v);
       const now = performance.now();
-      if (now - lastVolBeep > 140) { lastVolBeep = now; ui.playSfx('click'); }
+      if (now - lastVolBeep > 140) { lastVolBeep = now; uisfx.blip(Math.round(v * 9)); }
     },
   });
   settingsCtl.closed.then(() => { settingsCtl = null; });

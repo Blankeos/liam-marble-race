@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>H — collision sounds (offline render)</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 16px; color: #1d2b53; background: #eef7ff; }
+  button { font: inherit; font-size: 16px; padding: 10px 14px; margin: 4px; border-radius: 10px; border: 2px solid #1d2b53; background: #fff; }
+  pre { background: #fff; border: 2px solid #1d2b53; border-radius: 10px; padding: 8px; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<h1>Collision sounds</h1>
+<p>Renders the hit-event log recorded headless by <code>node dev/H-hitlog.mjs --out=dev/H-hitlog.json</code> (a real track, 40 marbles)
+through <code>js/hits.js</code>'s mixer, mixed into the game's own engine (race music, sfx bus volume, shared reverb, limiter) via <code>audio._render</code>.</p>
+<div>
+  <button id="b-mix">Race music + collisions</button>
+  <button id="b-hits">Collisions only</button>
+  <button id="b-one">Each kind once</button>
+  <button id="b-stop">Stop</button>
+</div>
+<pre id="out">…</pre>
+<script type="module">
+  import { audio } from '../js/audio.js';
+  import { renderHits, KIND_NAMES } from '../js/hits.js';
+
+  const out = document.getElementById('out');
+  const log = (s) => { out.textContent += s + '\n'; };
+  out.textContent = '';
+  const LOG = await (await fetch('H-hitlog.json')).json();
+  log(`hit log: ${LOG.events.length} events, ${LOG.n} marbles, ${LOG.secs} s`);
+
+  const taper = (v) => v * v;
+  // audio._render builds its own Engine on a fresh OfflineAudioContext. Wrap the constructor for the call so
+  // the hits can join that same engine: the first gain it creates is the master bus, the first convolver the
+  // shared reverb. Hits go hits → sfx volume (default 0.9) → master, + the 0.10 reverb send, like audio.sfxBus.
+  async function renderMix(what, seconds, opts, events, offset, sfxVol = 0.9) {
+    const Base = window.OfflineAudioContext;
+    let stats = null;
+    class Cap extends Base {
+      createGain() { const g = super.createGain(); if (!this.__master) this.__master = g; return g; }
+      createConvolver() { const c = super.createConvolver(); if (!this.__rev) this.__rev = c; return c; }
+      startRendering() {
+        const sfxIn = this.createGain(), vol = this.createGain(), send = this.createGain();
+        const hp = this.createBiquadFilter(), lp = this.createBiquadFilter();
+        vol.gain.value = taper(sfxVol); send.gain.value = 0.10;
+        hp.type = 'highpass'; hp.frequency.value = 280; lp.type = 'lowpass'; lp.frequency.value = 7500;
+        sfxIn.connect(vol); vol.connect(this.__master); vol.connect(send); send.connect(hp); hp.connect(lp); lp.connect(this.__rev);
+        stats = renderHits(this, sfxIn, events, { offset });
+        return super.startRendering();
+      }
+    }
+    window.OfflineAudioContext = Cap;
+    try { const r = await audio._render(what, seconds, { ...opts, keep: true }); r.hits = stats; return r; }
+    finally { window.OfflineAudioContext = Base; }
+  }
+
+  function wav16(buf) {
+    const ch = buf.numberOfChannels, n = buf.length, sr = buf.sampleRate;
+    const data = new DataView(new ArrayBuffer(44 + n * ch * 2));
+    const str = (o, s) => { for (let i = 0; i < s.length; i++) data.setUint8(o + i, s.charCodeAt(i)); };
+    str(0, 'RIFF'); data.setUint32(4, 36 + n * ch * 2, true); str(8, 'WAVE');
+    str(12, 'fmt '); data.setUint32(16, 16, true); data.setUint16(20, 1, true); data.setUint16(22, ch, true);
+    data.setUint32(24, sr, true); data.setUint32(28, sr * ch * 2, true); data.setUint16(32, ch * 2, true); data.setUint16(34, 16, true);
+    str(36, 'data'); data.setUint32(40, n * ch * 2, true);
+    const chans = []; for (let c = 0; c < ch; c++) chans.push(buf.getChannelData(c));
+    let o = 44;
+    for (let i = 0; i < n; i++) for (let c = 0; c < ch; c++) {
+      const x = Math.max(-1, Math.min(1, chans[c][i]));
+      const d = (Math.random() - Math.random()) / 32768;
+      data.setInt16(o, Math.max(-32768, Math.min(32767, Math.round((x + d) * 32767))), true); o += 2;
+    }
+    return new Uint8Array(data.buffer);
+  }
+  function b64(bytes) {
+    let s = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    return btoa(s);
+  }
+
+  let player = null;
+  function play(buf) {
+    if (player) try { player.stop(); } catch (_) { /* ignore */ }
+    audio.unlock();
+    const c = audio.ctx, s = c.createBufferSource();
+    s.buffer = buf; s.connect(c.destination); s.start(); player = s;
+  }
+  const brief = (r) => `LUFS ${r.lufs}  short-term max ${r.stMax}  peak ${r.peakDb} dBFS  NaN ${r.nan}  hits ${JSON.stringify(r.hits)}  ${r.ms} ms`;
+
+  const OFFSET = 0.6;                 // the gate drops a little after the music is running
+  const SECS = 15;
+  window.__wav = {};
+  // name → [music theme or a silent stinger, opts]
+  const CLIPS = {
+    mix: ['race', { ramp: [0.35, 0.75] }],
+    music: ['race', { ramp: [0.35, 0.75] }],
+    hits: ['race', { ramp: [0.35, 0.75], mute: 'music' }],
+  };
+  async function renderClip(name, keepWav = true) {
+    const [what, opts] = CLIPS[name];
+    const ev = name === 'music' ? [] : LOG.events.filter((e) => e.t < SECS - OFFSET - 0.3);
+    const r = await renderMix(what, SECS, opts, ev, OFFSET);
+    if (keepWav) window.__wav[name] = b64(wav16(r.buffer));
+    window.__last = r.buffer;
+    delete r.buffer;
+    log(`${name.padEnd(6)} ${brief(r)}`);
+    return r;
+  }
+  window.renderClip = renderClip;
+  window.wavChunk = (name, i, size = 400000) => window.__wav[name].slice(i * size, (i + 1) * size);
+
+  document.getElementById('b-mix').onclick = async () => { await renderClip('mix', false); play(window.__last); };
+  document.getElementById('b-hits').onclick = async () => { await renderClip('hits', false); play(window.__last); };
+  document.getElementById('b-stop').onclick = () => { if (player) try { player.stop(); } catch (_) { /* ignore */ } };
+  document.getElementById('b-one').onclick = async () => {
+    // every kind at soft, medium and hard impacts, panned left → right
+    const ev = [];
+    let t = 0.1;
+    KIND_NAMES.forEach((kind, k) => { for (const sp of [140, 400, 900]) { ev.push({ t, i: k * 3 + (sp > 500 ? 2 : sp > 200 ? 1 : 0), kind, speed: sp, x: 0.15 + 0.35 * (sp / 450), vis: 1, hl: 0 }); t += 0.28; } t += 0.25; });
+    const sr = 44100, oc = new OfflineAudioContext(2, Math.ceil((t + 0.6) * sr), sr);
+    const g = oc.createGain(); g.gain.value = 0.81; g.connect(oc.destination);
+    const stats = renderHits(oc, g, ev);
+    const buf = await oc.startRendering();
+    log(`each kind: ${JSON.stringify(stats)}`);
+    play(buf);
+  };
+</script>
+</body>
+</html>

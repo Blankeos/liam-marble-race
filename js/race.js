@@ -1,5 +1,5 @@
 // Race: simulation loop + canvas render + camera (owner: A).
-import { World, STEP, ACTIVE, FINISHED, GONE, FROZEN, EV_FINISH, EV_FALL, HIT_BUMPER } from './physics.js';
+import { World, STEP, ACTIVE, FINISHED, GONE, FROZEN, EV_FINISH, EV_FALL, HIT_BUMPER, HIT_MARBLE } from './physics.js';
 import { drawTrack } from './tracks.js';
 import { Juice } from './juice.js';
 import { sfx } from './fx.js';
@@ -15,6 +15,11 @@ const PRESETTLE_STEPS = 50;   // physics steps run in the constructor so marbles
 const GATE_INK = '#1d2b53', GATE_YELLOW = '#ffd23f';
 
 const noop = () => {};
+
+// Collision sounds (js/hits.js, owner H), loaded on the side: if it fails, impacts fall back to the old
+// throttled sfx 'bounce'.
+let HITS = null;
+import('./hits.js').then((m) => { HITS = m.hits || null; }).catch((err) => { console.warn('[race] hits.js unavailable, using bounce sfx', err); });
 
 export class Race {
   constructor({ canvas, track, theme, marbles, highlight, onEvent }) {
@@ -68,6 +73,10 @@ export class Race {
     this.lastFinishSfx = -1;
     this._trackErr = false;
     this._elim = null;
+    this._hitsOn = false;                   // hits.begin() done for this race
+    this._invVisW = 1 / (track.width || WORLD_WIDTH);
+    this.viewLeft = 0;
+    this._hitsBegin();
 
     // camera
     this.W = 0; this.H = 0; this.dpr = 1; this.base = 1;
@@ -108,6 +117,7 @@ export class Race {
   pause() {
     if (this._paused || this.destroyed) return;
     this._paused = true;
+    if (this._hitsOn) { try { HITS.stop(); } catch (e) { /* ignore */ } }
     cancelAnimationFrame(this._raf);
     this._raf = 0;
   }
@@ -184,6 +194,7 @@ export class Race {
     window.removeEventListener('resize', this._onResize);
     window.removeEventListener('orientationchange', this._onResize);
     if (this._elim) { const r = this._elim.resolve; this._elim = null; r(); }
+    if (this._hitsOn) { this._hitsOn = false; try { HITS.stop(); } catch (e) { /* ignore */ } }
     try { this.juice.clear(); } catch (e) { /* ignore */ }
     const c = this.canvas;
     this.ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -318,11 +329,25 @@ export class Race {
       if (this.destroyed) return;
     }
     if (this.gateAnim >= 0 && this.gateAnim <= 1) this.gateAnim += (dt * this.speed) / GATE_OPEN_TIME;
+    if (this._hitsOn || this._hitsBegin()) {
+      try { HITS.frame(this.running && !this.doneEmitted); } catch (e) { this._hitsFail(e); }
+    }
     this._updateFalls(sdt);
     this.juice.update(dt * this.timeScale * (this.speed > 1 ? 1.3 : 1));
     this._updateElim(dt * this.speed);
     this._updateCamera(dt);
     if (this.W && this.H) this._render();
+  }
+
+  _hitsBegin() {
+    if (!HITS || this._hitsOn) return this._hitsOn;
+    try { HITS.begin(this.n); this._hitsOn = true; } catch (e) { this._hitsFail(e); }
+    return this._hitsOn;
+  }
+
+  _hitsFail(e) {
+    console.warn('[race] hits.js failed, using bounce sfx', e);
+    HITS = null; this._hitsOn = false;
   }
 
   _emit(e) {
@@ -359,22 +384,26 @@ export class Race {
     }
     w.evCount = 0;
 
-    // impacts -> sparks + throttled bounce sound (silent while waiting on the gate)
+    // impacts -> sparks + collision sounds (hits.js; else a throttled bounce). Silent while waiting on the gate.
     const n = this.n;
     if (!this.running) { for (let i = 0; i < n; i++) w.hit[i] = 0; return; }
+    const hs = this._hitsOn ? HITS : null;
+    const vl = this.viewLeft, ivw = this._invVisW;
     for (let i = 0; i < n; i++) {
       const h = w.hit[i];
       if (h <= 0) continue;
       w.hit[i] = 0;
-      const bumper = w.hitKind[i] === HIT_BUMPER;
+      const kind = w.hitKind[i];
+      const bumper = kind === HIT_BUMPER;
       const hy = w.hitY[i];
       const onScreen = hy > this.viewTop - 40 && hy < this.viewBottom + 40;
+      if (hs) hs.hit(i, kind, h, (w.hitX[i] - vl) * ivw, onScreen, this.hl[i] === 1, kind === HIT_MARBLE ? w.hitOther[i] : -1, w.vx[i] * w.vx[i] + w.vy[i] * w.vy[i]);
       if ((h > 300 || bumper) && t - this.lastImpact[i] > 0.12 && onScreen) {
         this.lastImpact[i] = t;
         let s = h / 800; if (s < 0.25) s = 0.25; else if (s > 1.5) s = 1.5;
         const col = bumper && this.theme && this.theme.bumper ? this.theme.bumper : this.infos[i].color;
         this.juice.impact(w.hitX[i], hy, s, col);
-        if (t - this.lastBounceSfx > (bumper ? 0.05 : 0.08) && (h > 380 || bumper)) {
+        if (!hs && t - this.lastBounceSfx > (bumper ? 0.05 : 0.08) && (h > 380 || bumper)) {
           this.lastBounceSfx = t;
           sfx.play('bounce');
         }
@@ -528,6 +557,9 @@ export class Race {
     const visH = this.H / (this.base * this.zoom);
     this.viewTop = this.camY - visH / 2;
     this.viewBottom = this.camY + visH / 2;
+    const visW = this.W / (this.base * this.zoom);
+    this.viewLeft = this.camX - visW / 2;
+    this._invVisW = 1 / visW;
 
     ctx.setTransform(S, 0, 0, S, ox, oy);
     try {

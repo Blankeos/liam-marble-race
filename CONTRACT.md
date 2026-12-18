@@ -217,5 +217,13 @@ export const audio = {
 - **Nunito** 700–900 (`var(--font-ui)`) for UI/body: setup labels, standings, names, settings.
 - Canvas text uses the same families (`'Lilita One'` / `'Nunito'`). Await `document.fonts.ready` (plus `document.fonts.load(...)` for both) before drawing or caching any canvas text or sprites.
 
+## 🔊 UI sounds + collision sounds (added later)
+- `js/uisfx.js`: synthesized UI sounds (press/release clicks by button kind, toggle/stepper blips, screen whoosh/back-whoosh, select ding, claim jingle, progress ticks/chimes, counter blips). Routed through `audio.sfxBus` (SFX toggle + volume + limiter), rate-limited and deduped. Each function must also accept an explicit `(ctx, dest)` so it can be rendered offline.
+- `js/hits.js`: collision sounds driven by physics hit events (marble–marble clack/tink, wall/peg/ramp tok, bumper boing, spinner ting, optional rolling rumble). Voice cap of ~10 with stealing, a per-marble ~50 ms cooldown, a soft-contact threshold, ducking under heavy activity, priority for on-camera and highlighted marbles, stereo pan by x. Reuses buffers and nodes. Through `audio.sfxBus`.
+
+## 🎥 Winner focus (added later)
+- Race: `focusWinner(id, { zoom = 2.2, hold = 1.7, slowmo = 0.6, label = true, big = false }): Promise`. Eases the camera over ~0.6 s onto the marble (zoom 1.8–2.5×, or bigger with `big`), keeps it centered while it rolls, applies slight slow-mo, draws a spotlight or glow ring plus a label (flag and name) next to it, holds, then resolves. prefers-reduced-motion means a gentler, faster zoom.
+- Tournament: when a heat, semi or finale race is decided, `await race.focusWinner(winnerId)` before the "<COUNTRY> WINS" banner, then go back to the bracket. The champion uses `big: true` plus confetti.
+
 ## Flow (B implements in main.js)
 start → (Play | setup) → ready → loop { generateTrack → new Race → countdown → start → 'done' → resolveRound → race.eliminate(eliminated) + callout(count) → round screen (auto-continue after ~3 s, or tap Next) } → winner.

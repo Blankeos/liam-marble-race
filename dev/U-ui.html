@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>U — UI sounds (js/uisfx.js)</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 16px; color: #1d2b53; background: #eef7ff; }
+  h2 { margin: 18px 0 6px; font-size: 17px; }
+  button { font: inherit; font-size: 16px; padding: 10px 14px; margin: 4px; border-radius: 12px; border: 3px solid #1d2b53; background: #fff;
+    box-shadow: 0 5px 0 #1d2b53; touch-action: manipulation; }
+  button:active { transform: translateY(4px); box-shadow: 0 1px 0 #1d2b53; }
+  .p { background: #7ce35b; } .b { background: #ffd0e3; } .t.on { background: #ffd23f; } .t.off { opacity: .6; }
+  table { border-collapse: collapse; margin-top: 10px; background: #fff; }
+  td, th { border: 1px solid #1d2b53; padding: 3px 8px; text-align: right; }
+  td:first-child { text-align: left; }
+  #log { font: 12px ui-monospace, monospace; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<h1>UI sounds</h1>
+<p>Tap anything once to unlock audio. Live sounds go through <code>audio.sfxBus</code> (SFX toggle + volume + limiter), with the real rate limits.</p>
+
+<h2>Delegated buttons (pointerdown = press, pointerup = release)</h2>
+<button class="p" data-sfx="primary">PLAY (primary)</button>
+<button data-sfx="secondary">Option (secondary)</button>
+<button class="b" data-sfx="back">Back (back)</button>
+<button class="t on" data-sfx="toggle" aria-pressed="true" id="tog">Toggle</button>
+
+<h2>Direct calls</h2>
+<div id="direct"></div>
+
+<h2>Stepper (teams 2..8)</h2>
+<button id="minus">−</button> <b id="num">2</b> <button id="plus">+</button>
+
+<h2>Mix</h2>
+<button id="music">Menu music on/off</button>
+<button id="sfxon">SFX on/off</button>
+<label>SFX volume <input id="vol" type="range" min="0" max="100" value="90"></label>
+
+<h2>Offline preview (same master chain as audio.js)</h2>
+<button id="render">Render ~12 s preview</button>
+<div id="links"></div>
+<div id="out"></div>
+<div id="log"></div>
+
+<script type="module">
+  import { audio } from '../js/audio.js';
+  import * as U from '../js/uisfx.js';
+
+  U.install(document);
+  const log = (s) => { document.getElementById('log').textContent += s + '\n'; };
+  addEventListener('error', (e) => log('ERROR ' + e.message));
+  document.addEventListener('pointerdown', () => audio.unlock(), { capture: true });
+
+  const tog = document.getElementById('tog');
+  tog.addEventListener('click', () => {
+    const on = tog.getAttribute('aria-pressed') !== 'true';
+    tog.setAttribute('aria-pressed', String(on)); tog.classList.toggle('on', on); tog.classList.toggle('off', !on);
+  });
+
+  const direct = {
+    'toggle on': () => U.toggle(true), 'toggle off': () => U.toggle(false),
+    whoosh: () => U.whoosh(false), 'back whoosh': () => U.whoosh(true),
+    'select ding': () => U.select(), 'claim jingle': () => U.claim(),
+    'bracket ticks': () => U.series((i) => U.tick(i), 7, 85),
+    'heat chime': () => U.chime(),
+    'counter blips': () => U.series((i) => U.blip(i + 2), 6, 95),
+    'tap storm (dedupe)': () => U.series(() => { U.press('primary'); U.release('primary'); }, 20, 15),
+  };
+  const box = document.getElementById('direct');
+  for (const [k, f] of Object.entries(direct)) {
+    const b = document.createElement('button'); b.dataset.sfx = 'none'; b.textContent = k;
+    b.addEventListener('click', () => setTimeout(f, 30)); box.appendChild(b);
+  }
+
+  let n = 2;
+  const num = document.getElementById('num');
+  for (const [id, d] of [['minus', -1], ['plus', 1]]) {
+    const b = document.getElementById(id); b.dataset.sfx = 'step';
+    b.addEventListener('click', () => { const m = Math.max(2, Math.min(8, n + d)); if (m === n) return; n = m; num.textContent = n; U.step(d, n); });
+  }
+  let musicOn = false;
+  const mb = document.getElementById('music'); mb.dataset.sfx = 'none';
+  mb.addEventListener('click', () => { musicOn = !musicOn; audio.unlock(); audio.playMusic(musicOn ? 'menu' : null); });
+  const sb = document.getElementById('sfxon'); sb.dataset.sfx = 'none';
+  sb.addEventListener('click', () => audio.setSfxOn(!audio.sfxOn));
+  const vol = document.getElementById('vol'); vol.value = String(Math.round(audio.sfxVolume * 100));
+  vol.addEventListener('input', () => { const v = vol.value / 100; audio.setSfxVolume(v); U.blip(Math.round(v * 9)); });
+
+  // ---------------------------------------------------------------- offline render
+  // Mirror of audio.js Engine output chain at default settings (SFX volume 0.9 → gain 0.81, 10% reverb send,
+  // master EQ, limiter, soft clipper). Keep in step with js/audio.js.
+  const CLIP_KNEE = 0.6, CLIP_CEIL = 0.83, SFX_REV = 0.10, REV_WET = 0.55, DEF_SVOL = 0.9;
+  function softClipCurve() {
+    const n = 4096, c = new Float32Array(n), w = CLIP_CEIL - CLIP_KNEE;
+    for (let i = 0; i < n; i++) {
+      const x = (i / (n - 1)) * 2 - 1, v = Math.abs(x) * 2;
+      c[i] = Math.sign(x) * (v < CLIP_KNEE ? v : CLIP_KNEE + w * Math.tanh((v - CLIP_KNEE) / w));
+    }
+    return c;
+  }
+  function makeImpulse(c, secs = 1.9, rt60 = 1.5) {
+    const sr = c.sampleRate, n = Math.floor(secs * sr), pre = Math.floor(0.014 * sr);
+    const b = c.createBuffer(2, n, sr);
+    for (let ch = 0; ch < 2; ch++) {
+      const d = b.getChannelData(ch); let lp = 0;
+      for (let i = pre; i < n; i++) {
+        const t = (i - pre) / sr, k = t / secs, a = 0.75 - 0.62 * Math.min(1, k * 1.6);
+        lp += a * ((Math.random() * 2 - 1) - lp);
+        const fo = i > n - sr * 0.05 ? (n - i) / (sr * 0.05) : 1;
+        d[i] = lp * Math.exp((-6.9 * t) / rt60) * fo;
+      }
+      for (const [ms, g] of [[9, 0.5], [17, -0.4], [23, 0.33], [31, -0.28], [44, 0.22], [57, -0.16]]) {
+        const i = pre + Math.floor(((ms + ch * 3.1) / 1000) * sr); if (i < n) d[i] += g * 0.6;
+      }
+    }
+    return b;
+  }
+  function masterChain(c) {
+    const g = (v) => { const x = c.createGain(); x.gain.value = v; return x; };
+    const f = (type, fr, q, gain) => { const x = c.createBiquadFilter(); x.type = type; x.frequency.value = fr; x.Q.value = q; if (gain != null) x.gain.value = gain; return x; };
+    const master = g(1), hp = f('highpass', 40, 0.7), dip = f('peaking', 240, 0.9, -2), shelf = f('highshelf', 7000, 0.7, -3);
+    const lim = c.createDynamicsCompressor();
+    lim.threshold.value = -6; lim.knee.value = 2; lim.ratio.value = 20; lim.attack.value = 0.001; lim.release.value = 0.12;
+    const pre = g(0.5), ws = c.createWaveShaper(); ws.curve = softClipCurve(); ws.oversample = 'none';
+    master.connect(hp); hp.connect(dip); dip.connect(shelf); shelf.connect(lim); lim.connect(pre); pre.connect(ws); ws.connect(c.destination);
+    const revIn = g(1), rhp = f('highpass', 280, 0.7), rlp = f('lowpass', 7500, 0.7), conv = c.createConvolver(), rout = g(REV_WET);
+    conv.buffer = makeImpulse(c);
+    revIn.connect(rhp); rhp.connect(rlp); rlp.connect(conv); conv.connect(rout); rout.connect(master);
+    const sfxIn = g(1), sfxVol = g(DEF_SVOL * DEF_SVOL), send = g(SFX_REV);
+    sfxIn.connect(sfxVol); sfxVol.connect(master); sfxVol.connect(send); send.connect(revIn);
+    return sfxIn;   // = audio.sfxBus
+  }
+
+  // the preview script: [time (s), call(ctx, dest, t)]
+  function script() {
+    const ev = [];
+    const at = (t, f) => ev.push([t, f]);
+    let t = 0.3;
+    for (const k of ['primary', 'secondary', 'back']) {
+      at(t, (c, d, tt) => U.press(k, c, d, tt)); at(t + 0.11, (c, d, tt) => U.release(k, c, d, tt)); t += 0.6;
+    }
+    at(t, (c, d, tt) => U.toggle(true, c, d, tt)); t += 0.45;
+    at(t, (c, d, tt) => U.toggle(false, c, d, tt)); t += 0.55;
+    for (let n = 3; n <= 8; n++) { const nn = n; at(t, (c, d, tt) => U.step(1, nn, c, d, tt)); t += 0.17; }
+    t += 0.15;
+    for (let n = 7; n >= 2; n--) { const nn = n; at(t, (c, d, tt) => U.step(-1, nn, c, d, tt)); t += 0.17; }
+    t += 0.35;
+    at(t, (c, d, tt) => U.whoosh(false, c, d, tt)); t += 0.65;
+    at(t, (c, d, tt) => U.whoosh(true, c, d, tt)); t += 0.7;
+    at(t, (c, d, tt) => U.select(c, d, tt)); t += 0.65;
+    at(t, (c, d, tt) => U.claim(c, d, tt)); t += 0.8;
+    for (let i = 0; i < 7; i++) { const ii = i; at(t, (c, d, tt) => U.tick(ii, c, d, tt)); t += 0.085; }
+    t += 0.45;
+    at(t, (c, d, tt) => U.chime(c, d, tt)); t += 1.0;
+    for (let i = 0; i < 6; i++) { const ii = i; at(t, (c, d, tt) => U.blip(ii + 2, c, d, tt)); t += 0.095; }
+    return { ev, end: t + 0.8 };
+  }
+
+  function wav16(buf) {
+    const ch = buf.numberOfChannels, n = buf.length, sr = buf.sampleRate;
+    const data = new DataView(new ArrayBuffer(44 + n * ch * 2));
+    const str = (o, s) => { for (let i = 0; i < s.length; i++) data.setUint8(o + i, s.charCodeAt(i)); };
+    str(0, 'RIFF'); data.setUint32(4, 36 + n * ch * 2, true); str(8, 'WAVE');
+    str(12, 'fmt '); data.setUint32(16, 16, true); data.setUint16(20, 1, true); data.setUint16(22, ch, true);
+    data.setUint32(24, sr, true); data.setUint32(28, sr * ch * 2, true); data.setUint16(32, ch * 2, true); data.setUint16(34, 16, true);
+    str(36, 'data'); data.setUint32(40, n * ch * 2, true);
+    const chans = []; for (let c = 0; c < ch; c++) chans.push(buf.getChannelData(c));
+    let o = 44;
+    for (let i = 0; i < n; i++) for (let c = 0; c < ch; c++) {
+      const x = Math.max(-1, Math.min(1, chans[c][i])), d = (Math.random() - Math.random()) / 32768;
+      data.setInt16(o, Math.max(-32768, Math.min(32767, Math.round((x + d) * 32767))), true); o += 2;
+    }
+    return new Uint8Array(data.buffer);
+  }
+  function b64(bytes) {
+    let s = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    return btoa(s);
+  }
+
+  window.__wav = '';
+  window.renderPreview = async () => {
+    const { ev, end } = script();
+    const sr = 44100, secs = Math.max(12, end);
+    const oc = new OfflineAudioContext(2, Math.ceil(secs * sr), sr);
+    const dest = masterChain(oc);
+    for (const [t, f] of ev) f(oc, dest, t);
+    const buf = await oc.startRendering();
+    let peak = 0, nan = 0;
+    for (let c = 0; c < 2; c++) { const d = buf.getChannelData(c); for (let i = 0; i < d.length; i++) { const x = d[i]; if (x !== x) nan++; else if (Math.abs(x) > peak) peak = Math.abs(x); } }
+    const L = audio._loudness(buf);
+    const bytes = wav16(buf);
+    window.__wav = b64(bytes);
+    const a = document.createElement('a'); a.download = '6-ui.wav'; a.textContent = '6-ui.wav';
+    a.href = URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' }));
+    document.getElementById('links').replaceChildren(a);
+    const res = { seconds: +secs.toFixed(2), lufs: L.lufs, mMax: L.mMax, stMax: L.stMax, peakDb: +(20 * Math.log10(peak || 1e-9)).toFixed(2), nan, b64len: window.__wav.length };
+    document.getElementById('out').innerHTML = '<table><tr>' + Object.keys(res).map((k) => `<th>${k}</th>`).join('') + '</tr><tr>' +
+      Object.values(res).map((v) => `<td>${v}</td>`).join('') + '</tr></table>';
+    return res;
+  };
+  window.wavChunk = (i, size = 400000) => window.__wav.slice(i * size, (i + 1) * size);
+  document.getElementById('render').dataset.sfx = 'none';
+  document.getElementById('render').onclick = () => window.renderPreview();
+  window.U = U;
+  window.audio = audio;
+</script>
+</body>
+</html>

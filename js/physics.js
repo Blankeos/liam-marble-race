@@ -16,11 +16,13 @@ export const FROZEN = 3;    // race over but never finished: drawn, not simulate
 export const EV_FINISH = 1;
 export const EV_FALL = 2;
 
-// Hit kinds written into world.hitKind
-export const HIT_STATIC = 1;
+// Hit kinds written into world.hitKind (the other body of the strongest impact this step)
+export const HIT_STATIC = 1;   // ramp / funnel segment
 export const HIT_BUMPER = 2;
-export const HIT_MARBLE = 3;
+export const HIT_MARBLE = 3;   // world.hitOther[i] = the other marble's index
 export const HIT_SPINNER = 4;
+export const HIT_WALL = 5;     // wall segment (and the start gate)
+export const HIT_PEG = 6;      // plain peg
 
 export const STEP = 1 / 120;      // fixed step (s)
 const SUBSTEPS = 2;               // => 240 Hz integration
@@ -65,6 +67,7 @@ export class World {
     this.hitX = new Float32Array(capacity);
     this.hitY = new Float32Array(capacity);
     this.hitKind = new Uint8Array(capacity);
+    this.hitOther = new Int16Array(capacity);    // HIT_MARBLE: index of the other marble
     this.anchorX = new F(capacity); this.anchorY = new F(capacity);
     this.anchorT = new F(capacity);
     this.nudges = new Uint8Array(capacity);
@@ -302,8 +305,8 @@ export class World {
               vx[i] -= imp * nx; vy[i] -= imp * ny;
               vx[j] += imp * nx; vy[j] += imp * ny;
               const sp = -vn;
-              if (sp > this.hit[i]) { this.hit[i] = sp; this.hitX[i] = x[i] + nx * r[i]; this.hitY[i] = y[i] + ny * r[i]; this.hitKind[i] = HIT_MARBLE; }
-              if (sp > this.hit[j]) { this.hit[j] = sp; this.hitX[j] = x[i] + nx * r[i]; this.hitY[j] = y[i] + ny * r[i]; this.hitKind[j] = HIT_MARBLE; }
+              if (sp > this.hit[i]) { this.hit[i] = sp; this.hitX[i] = x[i] + nx * r[i]; this.hitY[i] = y[i] + ny * r[i]; this.hitKind[i] = HIT_MARBLE; this.hitOther[i] = j; }
+              if (sp > this.hit[j]) { this.hit[j] = sp; this.hitX[j] = x[i] + nx * r[i]; this.hitY[j] = y[i] + ny * r[i]; this.hitKind[j] = HIT_MARBLE; this.hitOther[j] = i; }
             }
           }
         }
@@ -409,7 +412,7 @@ export class World {
           const nx = nx0 * side, ny = ny0 * side;
           const cx = ax + ux * t, cy = ay + uy * t;
           x[i] = cx + nx * R; y[i] = cy + ny * R;
-          this._resolve(i, nx, ny, 0, 0, E_WALL, MU, cx + nx * SEG_RADIUS, cy + ny * SEG_RADIUS, HIT_STATIC);
+          this._resolve(i, nx, ny, 0, 0, E_WALL, MU, cx + nx * SEG_RADIUS, cy + ny * SEG_RADIUS, S[o + 9] === 1 ? HIT_WALL : HIT_STATIC);
           return true;
         }
       }
@@ -428,7 +431,7 @@ export class World {
     } else { nx = ddx / d; ny = ddy / d; }
     const pen = R - d;
     x[i] += nx * pen; y[i] += ny * pen;
-    this._resolve(i, nx, ny, 0, 0, E_WALL, MU, cx + nx * SEG_RADIUS, cy + ny * SEG_RADIUS, HIT_STATIC);
+    this._resolve(i, nx, ny, 0, 0, E_WALL, MU, cx + nx * SEG_RADIUS, cy + ny * SEG_RADIUS, S[o + 9] === 1 ? HIT_WALL : HIT_STATIC);
     return true;
   }
 
@@ -445,7 +448,7 @@ export class World {
     const pen = R - d;
     x[i] += nx * pen; y[i] += ny * pen;
     const bumper = P[o + 3] === 1;
-    const sp = this._resolve(i, nx, ny, 0, 0, bumper ? E_BUMPER : E_PEG, MU, cx + nx * pr, cy + ny * pr, bumper ? HIT_BUMPER : HIT_STATIC);
+    const sp = this._resolve(i, nx, ny, 0, 0, bumper ? E_BUMPER : E_PEG, MU, cx + nx * pr, cy + ny * pr, bumper ? HIT_BUMPER : HIT_PEG);
     if (bumper && sp > 0) {
       const peg = this.pegs[j];
       // kick, but don't re-kick a marble resting on it every substep

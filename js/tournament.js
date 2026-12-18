@@ -12,6 +12,7 @@
 import { COUNTRIES, paintFlag, flagEmoji } from './flags.js';
 import { minEliminations } from './config.js';
 import { icon } from './icons.js';
+import * as uisfx from './uisfx.js';
 
 const TAU = Math.PI * 2;
 const HEATS = 4, HEAT_SIZE = 14, HEAT_ADV = 5;
@@ -328,6 +329,8 @@ class Tournament {
     this.board = null;
     if (this.boardTimer) { clearInterval(this.boardTimer); this.boardTimer = null; }
     el.classList.add('tny-scr', 'tny-in');
+    // screen whoosh (not for loading, nor the race screen: its fx.banner has its own swoosh)
+    if (!el.classList.contains('tny-loading') && !el.classList.contains('tny-race')) uisfx.whoosh(false);
     this.stage.replaceChildren(el);
     this.measureCorner();
     fitNames(el);
@@ -469,7 +472,7 @@ class Tournament {
         for (const [id, c] of cells) c.classList.toggle('on', id === this.pick);
         pickTxt.textContent = this.pick == null ? 'Tap a flag to cheer for it!' : `You cheer for ${m.name}!`;
         pickLbl.classList.toggle('on', this.pick != null);
-        this.sfx('click');
+        if (this.pick == null) uisfx.toggle(false); else uisfx.select();
       });
       cells.set(m.id, cell);
       grid.append(cell);
@@ -548,6 +551,9 @@ class Tournament {
       h('div', { class: 'tny-bottom tny-bottom-col' }, h('div', { class: 'tny-auto' }, bar), go));
     this.show(el);
     this.au('playMusic', 'menu');
+    // soft ticks as the bracket fills in: one per stage card that has its nations
+    const filled = this.heats.length + this.semis.filter((g) => g.ids).length + (this.final.ids ? 1 : 0);
+    uisfx.series((i) => { if (!this.dead) uisfx.tick(i); }, filled, 85, 260);
     await this.waitNext(go, 9000, bar);
   }
 
@@ -802,6 +808,7 @@ class Tournament {
         if (!b.finishedSet.has(e.id)) { b.finishedSet.add(e.id); b.finished.push(e.id); }
         const chip = b.chips.get(e.id);
         if (chip) { chip.classList.remove('flash'); void chip.offsetWidth; chip.classList.add('flash'); }
+        uisfx.blip(Math.max(0, 9 - b.finished.length));   // leaderboard counter blip (rate-limited)
         if (mode === 'qualify' && b.finished.length === cutoff) this.au('stinger', 'fill');
         this.renderBoard();
       } else if (e.type === 'fall') {
@@ -925,6 +932,7 @@ class Tournament {
       h('div', { class: 'tny-panel' }, list),
       h('div', { class: 'tny-bottom tny-bottom-col' }, h('div', { class: 'tny-auto' }, bar), go));
     this.show(el);
+    setTimeout(() => { if (!this.dead) uisfx.chime(); }, 180);
     if (pickedIn === false) this.au('stinger', 'womp');
     await this.waitNext(go, 8000, bar);
   }

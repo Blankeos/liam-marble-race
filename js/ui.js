@@ -3,6 +3,7 @@
 
 import { SOLO_COUNTS, LOOKS, SPEEDS, TEAM_MIN, TEAM_MAX, teamSize } from './config.js';
 import { icon } from './icons.js';
+import * as uisfx from './uisfx.js';
 
 let juice = null;
 let sfx = null;
@@ -15,6 +16,7 @@ export function initUI({ juice: j, sfx: s }) {
   sfx = s;
   applyIcons(document);
   installPress();
+  uisfx.install(document);   // press/release clicks + toggle blips by event delegation (js/uisfx.js)
 }
 
 // ---------- icons (js/icons.js; no emojis as UI icons) ----------
@@ -59,7 +61,7 @@ export function h(tag, props, ...kids) {
 }
 const $ = (id) => document.getElementById(id);
 
-// ---------- press animation + click sound ----------
+// ---------- press animation (the press/release sounds are js/uisfx.js, by delegation) ----------
 const PRESSABLE = '.btn, .btn-icon, .opt, .chip, .player-btn, .team-card, .step-btn';
 function installPress() {
   let pressed = null;
@@ -81,9 +83,6 @@ function installPress() {
   }, { passive: true });
   window.addEventListener('pointerup', release, { passive: true });
   window.addEventListener('pointercancel', release, { passive: true });
-  document.addEventListener('click', (e) => {
-    if (e.target.closest(PRESSABLE)) playSfx('click');
-  });
 }
 export function playSfx(name) {
   try { sfx && sfx.play(name); } catch (err) { /* sound is optional */ }
@@ -91,10 +90,14 @@ export function playSfx(name) {
 
 // ---------- screens ----------
 let current = null;
+let shownOnce = false;   // no whoosh for the very first screen at boot
 /** dir: 'fwd' | 'back' | 'zoom' */
 export function showScreen(name, dir = 'fwd') {
   const next = $('screen-' + name);
   if (!next || current === next) return;
+  // the race screen opens with fx.banner's own swoosh: don't stack a second one
+  if (shownOnce && name !== 'race') uisfx.whoosh(dir === 'back');
+  shownOnce = true;
   if (current) {
     const old = current;
     old.classList.remove('active', 'back-in', 'zoom');
@@ -221,6 +224,7 @@ export function renderSetup(cfg, themes, onChange) {
       const { el, sync } = teamStepper(cfg, (n) => {
         n = clampTeams(n);
         if (cfg.teamCount === n) return;
+        uisfx.step(Math.sign(n - cfg.teamCount), n);
         cfg.teamCount = n;
         refresh();
         onChange(cfg);
@@ -235,6 +239,7 @@ export function renderSetup(cfg, themes, onChange) {
       'data-val': String(o.id),
       onclick: () => {
         if (cfg[row.key] === o.id) return;
+        uisfx.toggle(true);
         cfg[row.key] = o.id;
         refresh();
         onChange(cfg);
@@ -294,6 +299,7 @@ export function renderReady({ cfg, marbles, teams }, ready, onChange) {
     const chips = marbles.map((m) => {
       const chip = h('button', { class: 'chip', 'data-id': m.id, onclick: () => {
         ready.cheer = ready.cheer === m.id ? null : m.id;
+        if (ready.cheer == null) uisfx.toggle(false); else uisfx.select();
         sync();
         onChange(ready);
       } }, marbleEl(m, chipSize, { pad: 4 }), h('span', { class: 'chip-name', text: m.name }));
@@ -370,11 +376,11 @@ export function renderReady({ cfg, marbles, teams }, ready, onChange) {
         style: { '--tc': t.color },
         onclick: () => {
           const me = activeP();
-          if (me.team === idx) me.team = null;
+          if (me.team === idx) { me.team = null; uisfx.toggle(false); }
           else {
             if (owner) owner.team = null;
             me.team = idx;
-            playSfx('pop');
+            uisfx.claim();
             // hop to the next player without a team
             const nextFree = slots.find((p) => p.team == null);
             if (nextFree) ready.activeSlot = nextFree.slot;
@@ -451,6 +457,7 @@ export const hud = {
   fall(info) {
     this._left = Math.max(0, this._left - 1);
     this._setLeft(true);
+    uisfx.blip(Math.min(9, Math.round(this._left / 4)));   // counter blip, lower as fewer are left (rate-limited)
     if (info && info.team != null && this._teamEls[info.team]) {
       const i = info.team;
       this._teamLeft[i] = Math.max(0, this._teamLeft[i] - 1);
@@ -692,8 +699,11 @@ export function renderRound(data) {
     });
     root.append(list);
     root.append(h('div', { class: 'big-left outlined', text: alive.length + ' marbles left' }));
+    // standings blips as the bars fill in (leader highest)
+    uisfx.series((k) => uisfx.blip(order.length - k + 1), order.length, 95, 260);
   } else {
     root.append(h('div', { class: 'big-left outlined', text: alive.length + (alive.length === 1 ? ' marble left' : ' marbles left') }));
+    setTimeout(() => uisfx.blip(4), 260);
     const sz = alive.length > 24 ? 30 : 38;
     root.append(h('div', { class: 'alive-grid' }, alive.map((m) => {
       const el = marbleEl(m, sz, { pad: 2 });

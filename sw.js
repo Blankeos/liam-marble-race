@@ -1,5 +1,5 @@
 // Offline cache: network-first for the app shell so updates land, cache fallback when offline.
-const CACHE = 'marble-race-v3';
+const CACHE = 'marble-race-v4';
 const ASSETS = [
   './',
   'index.html',
@@ -27,6 +27,8 @@ const ASSETS = [
   'js/audio.js',
   'js/flags.js',
   'js/tournament.js',
+  'js/uisfx.js',
+  'js/hits.js',
 ];
 
 self.addEventListener('install', (e) => {
