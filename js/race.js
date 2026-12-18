@@ -41,9 +41,9 @@ const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
 // ---------- 1st-place beat: a smooth SPEED RAMP when the first marble crosses the finish ----------
 // Real-time curve (any fps): ease 1.0x -> BEAT_LOW over BEAT_DOWN (ease-in-out), hold BEAT_HOLD while the
 // marble crosses, ramp back to 1.0x over BEAT_UP (ease-out). Camera zoom and the music low-pass follow it.
-const BEAT_DOWN = 0.45;      // s: ramp down (ease-in-out, no snap)
-const BEAT_HOLD = 0.7;       // s: hold the slowest speed while the marble crosses the line
-const BEAT_UP = 1.1;         // s: ramp back up (ease-out: gently picks up speed)
+const BEAT_DOWN = 0.6;       // s: ramp down (ease-in-out, no snap)
+const BEAT_HOLD = 1.4;       // s: hold the slowest speed while the marble crosses the line
+const BEAT_UP = 1.5;          // s: ramp back up (ease-out: gently picks up speed)
 const BEAT_LOW = 0.25;       // slowest sim speed
 const BEAT_ZOOM = 1.6;       // camera zoom at the slowest point
 const BEAT_LEAD = 0.32;      // s (sim) before the leader reaches the line to start the ramp, so the low point lands on the crossing
