@@ -38,6 +38,13 @@ const prefersReduced = () => {
 const easeInOut = (p) => (p < 0.5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2);
 const easeOutBack = (p) => { const c = 1.9, q = p - 1; return 1 + (c + 1) * q * q * q + c * q * q; };
 const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
+// ---------- 1st-place beat: snappy zoom + short slow-mo + "1ST!" when the first marble finishes ----------
+const BEAT_IN = 0.22;        // s (real time) to ease onto the winner
+const BEAT_CAM = 1.05;       // s the beat owns the camera; then the director picks the race back up
+const BEAT_SLOW = 1.0;       // s of slow-mo (timeScale lerps in/out over ~0.2 s)
+const BEAT_END = 1.4;        // s until the overlay is gone (whole beat < 1.5 s)
+const BEAT_SCALE = 0.45;     // sim speed during the beat
+const BEAT_ZOOM = 1.6;
 let SPOT = null;               // radial "hole" sprite: clear centre, solid dark edges (built once)
 function spotSprite() {
   if (SPOT || typeof document === 'undefined') return SPOT;
@@ -111,6 +118,7 @@ export class Race {
     this._trackErr = false;
     this._elim = null;
     this._focus = null;                     // winner focus state (focusWinner)
+    this._beat = null;                      // 1st-place beat state (see BEAT_*)
     this._hitsOn = false;                   // hits.begin() done for this race
     this._invVisW = 1 / (track.width || WORLD_WIDTH);
     this.viewLeft = 0;
@@ -415,6 +423,7 @@ export class Race {
     this.juice.update(dt * this.timeScale * (this.speed > 1 ? 1.3 : 1));
     this._updateElim(dt * this.speed);
     if (this._focus) this._updateFocus(dt);
+    if (this._beat) { this._beat.t += dt; if (this._beat.t >= BEAT_END || this._focus || this._elim) this._beat = null; }
     this._updateCamera(dt);
     this.director.tick(dt);
     if (this.W && this.H) this._render();
@@ -449,7 +458,7 @@ export class Race {
           const place = this.order.length;
           if (place === 1) this.juice.impact(w.x[i], this.track.finishY, 1.6, '#ffd23f');
           if (place <= 3 || t - this.lastFinishSfx > 0.12) { sfx.play('finish'); this.lastFinishSfx = t; }
-          this.director.onEvent(EVK_FINISH, i, place);
+          if (!(place === 1 && this._beatBegin(i))) this.director.onEvent(EVK_FINISH, i, place);
           this._emit({ type: 'finish', id: info.id, place });
         }
       } else if (w.evType[e] === EV_FALL) {
@@ -564,6 +573,7 @@ export class Race {
   // ---------- camera ----------
   _targetTimeScale() {
     if (this._focus) return this._focus.slowmo;
+    if (this._beat && !this._beat.rm && this._beat.t < BEAT_SLOW) return BEAT_SCALE;
     if (!this.running || this.doneEmitted) return 1;
     return this._slowmo ? 0.4 : this._photo ? 0.6 : 1;
   }
@@ -573,6 +583,10 @@ export class Race {
     if (this._focus && !this._elim) {
       this._slowmo = false; this._photo = false;
       this._focusCamera(dt);
+      this.director.snap();
+    } else if (this._beat && this._beat.t < BEAT_CAM && !this._elim) {
+      this._slowmo = false; this._photo = false;
+      this._beatCamera(dt);
       this.director.snap();
     } else if (this._elim) {
       // eliminate(): pan to each marble in turn, then it pops
@@ -599,6 +613,85 @@ export class Race {
     this.viewBottom = this.camY + visH / 2;
     this.viewLeft = this.camX - visW / 2;
     this._invVisW = 1 / visW;
+  }
+
+  // ---------- 1st-place beat ----------
+  /** Start the beat for the first finisher. Returns false (and does nothing) when it would stack. */
+  _beatBegin(i) {
+    if (!this.running || this.doneEmitted || this._focus || this._elim || this._beat) return false;
+    if (this.n <= 2 || this._slowmo) return false;   // final two: their own slow-mo + the winner focus
+    const b = this._beat = {
+      i, t: 0, rm: prefersReduced(), big: false,
+      fromX: this.camX, fromY: this.camY, fromZ: this.zoom,
+      img: null, imgW: 0, imgH: 0, imgDpr: 0,
+    };
+    this._focusLabel(b);
+    return true;
+  }
+
+  _beatCamera(dt) {
+    const b = this._beat, w = this.world, i = b.i;
+    const tx = w.x[i], ty = Math.min(w.y[i], this.track.finishY + 60);
+    const tz = Math.max(this.zoom > BEAT_ZOOM ? this.zoom : BEAT_ZOOM, b.fromZ);
+    const p = clamp01(b.t / (b.rm ? 0.15 : BEAT_IN));
+    if (p < 1) {
+      const e = easeInOut(p);
+      this.camX = b.fromX + (tx - b.fromX) * e;
+      this.camY = b.fromY + (ty - b.fromY) * e;
+      this.zoom = b.fromZ + ((b.rm ? Math.min(tz, 1.3) : tz) - b.fromZ) * e;
+    } else {
+      const a = 1 - Math.exp(-dt * 12);
+      this.camX += (tx - this.camX) * a;
+      this.camY += (ty - this.camY) * a;
+    }
+    this._clampCam();
+  }
+
+  _drawBeat(ctx, S, ox, oy) {
+    const b = this._beat, w = this.world, i = b.i;
+    const dpr = this.dpr, t = b.t;
+    const px = w.x[i] * S + ox, py = w.y[i] * S + oy, pr = w.r[i] * S;
+    const out = clamp01((BEAT_END - t) / 0.3);              // fade out at the end
+    const pin = clamp01((t - 0.06) / 0.28);                 // pop in
+    if (pin <= 0 || out <= 0) return;
+    const pop = b.rm ? 1 : easeOutBack(pin);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalAlpha = out;
+    // gold ring
+    const ringR = pr * (1.5 + 0.12 * Math.sin(t * 9)) * (0.6 + 0.4 * pop);
+    ctx.lineWidth = Math.max(3 * dpr, pr * 0.16) + 4 * dpr; ctx.strokeStyle = FOCUS_INK;
+    ctx.beginPath(); ctx.arc(px, py, ringR, 0, Math.PI * 2); ctx.stroke();
+    ctx.lineWidth = Math.max(3 * dpr, pr * 0.16); ctx.strokeStyle = FOCUS_GOLD;
+    ctx.stroke();
+    // "1ST!" slams in above the marble
+    const fs = Math.round(Math.max(34, Math.min(64, Math.min(this.W, this.H) * 0.075)) * dpr * (b.rm ? 1 : 0.6 + 0.4 * pop));
+    ctx.font = `${fs}px 'Lilita One', 'Arial Rounded MT Bold', system-ui, sans-serif`;
+    ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic'; ctx.lineJoin = 'round';
+    // on a chunky badge so it reads over anything on the track (e.g. the FINISH sign)
+    const tw = ctx.measureText('1ST!').width;
+    const bw = tw + fs * 0.9, bh = fs * 1.22, br = bh / 2, bord = Math.max(3, fs * 0.09);
+    const by = Math.max(8 * dpr, py - ringR - 14 * dpr - bh);
+    const bx = Math.min(Math.max(8 * dpr, px - bw / 2), this.canvas.width - 8 * dpr - bw);
+    const rr = (x, y, w2, h2) => { ctx.beginPath(); ctx.moveTo(x + br, y); ctx.arcTo(x + w2, y, x + w2, y + h2, br); ctx.arcTo(x + w2, y + h2, x, y + h2, br); ctx.arcTo(x, y + h2, x, y, br); ctx.arcTo(x, y, x + w2, y, br); ctx.closePath(); };
+    ctx.fillStyle = '#c98a00'; rr(bx, by + bh * 0.12, bw, bh); ctx.fill();          // bevel
+    ctx.fillStyle = FOCUS_GOLD; rr(bx, by, bw, bh); ctx.fill();
+    ctx.lineWidth = bord; ctx.strokeStyle = FOCUS_INK; rr(bx, by, bw, bh + bh * 0.12); ctx.stroke();
+    const tx = bx + bw / 2, ty = by + bh * 0.5 + fs * 0.36;
+    ctx.lineWidth = Math.max(4, fs * 0.17); ctx.strokeStyle = FOCUS_INK;
+    ctx.strokeText('1ST!', tx, ty);
+    ctx.fillStyle = '#ffffff'; ctx.fillText('1ST!', tx, ty);
+    // flag + name label beside the marble (right, else left)
+    if (b.img) {
+      const lp = clamp01((t - 0.14) / 0.3), sc = b.rm ? 1 : easeOutBack(lp);
+      if (lp > 0) {
+        const lw = b.imgW * sc, lh = b.imgH * sc, gap = 10 * dpr + pr * 0.4;
+        let lx = px + ringR + gap;
+        if (lx + lw > this.canvas.width - 8 * dpr) lx = px - ringR - gap - lw;
+        ctx.globalAlpha = out * Math.min(1, lp * 2);
+        ctx.drawImage(b.img, Math.round(lx), Math.round(py - lh / 2), Math.round(lw), Math.round(lh));
+      }
+    }
+    ctx.globalAlpha = 1;
   }
 
   // ---------- winner focus ----------
@@ -688,7 +781,7 @@ export class Race {
       const fonts = document.fonts;
       if (fonts && fonts.check && !fonts.check(font) && !f.fontWait) {
         f.fontWait = true;
-        fonts.load(font).then(() => { if (this._focus === f && !this.destroyed) this._focusLabel(f); }, () => {});
+        fonts.load(font).then(() => { if ((this._focus === f || this._beat === f) && !this.destroyed) this._focusLabel(f); }, () => {});
       }
     } catch (e) { /* ignore */ }
   }
@@ -815,6 +908,7 @@ export class Race {
     ctx.globalAlpha = 1;
     this.juice.drawEffects(ctx);
     if (this._focus) this._drawFocus(ctx, S, ox, oy);
+    else if (this._beat) this._drawBeat(ctx, S, ox, oy);
     this.director.draw(ctx);
   }
 

@@ -839,7 +839,7 @@ export class Director {
     const dpr = r.dpr;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.globalAlpha = 1;
-    const hidden = !!r._focus;
+    const hidden = !!r._focus || !!r._beat;   // winner focus or the 1st-place beat own the moment
     if (!hidden && !r._elim && r.running && !r.doneEmitted) this._drawArrows(ctx);
     let pipTop = r.H - 14 - this.sab;
     if (!hidden && this.playing) pipTop = this._drawPip(ctx);
