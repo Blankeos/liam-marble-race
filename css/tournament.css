@@ -418,3 +418,19 @@
 }
 .tny-resscr .tny-panel { flex: 0 1 auto; margin: auto 0; }
 .tny-finalist .tny-nm { width: 100%; }
+
+/* Field picker on the intro: Countries | US States */
+.tny-field { display: flex; justify-content: center; gap: 10px; margin: 0 0 6px; }
+.tny-field-btn {
+  display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 6px 18px;
+  font: 900 clamp(15px, 2.4vmin, 22px)/1 var(--font); color: var(--ink);
+  background: #fff; border: 3px solid var(--ink); border-radius: 999px;
+  box-shadow: 0 5px 0 #b9c6dc; transform: translateY(0); cursor: pointer;
+  transition: transform .08s ease, box-shadow .08s ease, background .15s ease;
+  -webkit-tap-highlight-color: transparent; touch-action: manipulation;
+}
+.tny-field-btn .tny-ic { font-size: 1.15em; color: #8a5cff; }
+.tny-field-btn.on { background: var(--sun); box-shadow: 0 5px 0 #c99a00; }
+.tny-field-btn.on .tny-ic { color: var(--ink); }
+.tny-field-btn:active { transform: translateY(4px); box-shadow: 0 1px 0 #b9c6dc; }
+.tny-field-btn.on:active { box-shadow: 0 1px 0 #c99a00; }

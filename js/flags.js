@@ -12,6 +12,9 @@
 // paints a flag (juice marbles, race labels, UI flag balls) paints a month design for those codes.
 
 import { MONTH_PAINTERS } from './months.js';
+import { STATE_PAINTERS, onStatesLoaded, loadStateFlags } from './states.js';
+
+export { loadStateFlags };
 
 export const COUNTRIES = [
   { code: 'JP', name: 'Japan', trail: '#e60026' },
@@ -596,7 +599,7 @@ const FLAGS = {
     star(g, w * 0.75, h * 0.75, m * 0.1, '#d21034');
   },
 };
-Object.assign(FLAGS, MONTH_PAINTERS);
+Object.assign(FLAGS, MONTH_PAINTERS, STATE_PAINTERS);
 
 function hashHue(code) {
   let hsh = 0;
@@ -629,6 +632,10 @@ export function drawFlagVector(ctx, code, x, y, w, h) {
 // ------------------------------------------------------------------------------------ cache
 const cache = new Map();
 const MAX_CACHE = 300;
+// Bumps when US state flag images finish loading: cached bitmaps painted before that used the fallback.
+let rev = 0;
+export function flagsRev() { return rev; }
+onStatesLoaded(() => { cache.clear(); rev++; });
 const hasDOM = typeof document !== 'undefined' || typeof OffscreenCanvas !== 'undefined';
 function bucket(px) {
   px = Math.max(8, Math.min(512, px));

@@ -1,8 +1,9 @@
 // Screens, HUD, round results and winner view (owner: B).
 // Pure view code: main.js owns the flow and passes data + callbacks in.
 
-import { SOLO_COUNTS, LOOKS, TEAM_MIN, TEAM_MAX, teamSizeFor, validTeamCount, MONTH_TEAM_COUNTS } from './config.js';
+import { SOLO_COUNTS, LOOKS, teamSizeFor, validTeamCount, teamCountRange, FIXED_LOOKS } from './config.js';
 import { monthTeams } from './months.js';
+import { stateTeams } from './states.js';
 import { icon } from './icons.js';
 import * as uisfx from './uisfx.js';
 
@@ -205,7 +206,7 @@ export function renderSetup(cfg, themes, onChange, customs = []) {
   const rows = [
     { key: 'mode', label: 'How to play', opts: [{ id: 'solo', label: 'Solo' }, { id: 'teams', label: 'Teams' }] },
     { key: 'teamCount', label: 'How many teams', show: (c) => c.mode === 'teams', stepper: true },
-    { key: 'soloCount', label: 'How many marbles', num: true, show: (c) => c.mode === 'solo' && c.look !== 'months', opts: SOLO_COUNTS.map((n) => ({ id: n, label: String(n) })) },
+    { key: 'soloCount', label: 'How many marbles', num: true, show: (c) => c.mode === 'solo' && !FIXED_LOOKS[c.look], opts: SOLO_COUNTS.map((n) => ({ id: n, label: String(n) })) },
     { key: 'look', label: 'Marble look', opts: LOOKS },
     { key: 'theme', label: 'Where to play', opts: Object.values(themes).map((t) => ({ id: t.id, label: t.name, emoji: t.emoji })) },
     customs.length ? { key: 'theme', label: 'My tracks', tracks: true, opts: customs.map((d) => ({ id: 'custom:' + d.id, label: d.name || 'My track', doc: d })) } : null,
@@ -270,7 +271,8 @@ export function renderSetup(cfg, themes, onChange, customs = []) {
         uisfx.toggle(true);
         cfg[row.key] = o.id;
         // Months: 12 marbles split evenly, so teams default to the 4 seasons
-        if (row.key === 'look' && o.id === 'months') cfg.teamCount = validTeamCount(cfg, 4);
+        // Months / US States split a fixed field, so teams default to seasons / regions (4)
+        if (row.key === 'look' && FIXED_LOOKS[o.id]) cfg.teamCount = FIXED_LOOKS[o.id].def;
         else if (row.key === 'look') cfg.teamCount = validTeamCount(cfg, cfg.teamCount);
         refresh();
         onChange(cfg);
@@ -349,14 +351,18 @@ function teamStepper(cfg, set) {
     const n = cfg.teamCount;
     num.textContent = String(n);
     word.textContent = n === 1 ? 'team' : 'teams';
-    const months = cfg.look === 'months';
-    const mt = months ? monthTeams(n) : null;
+    const months = cfg.look === 'months', states = cfg.look === 'states';
+    const mt = months ? monthTeams(n) : states ? stateTeams(n) : null;
     if (months) word.textContent = n === 4 ? 'seasons' : 'teams';
+    if (states) word.textContent = n === 4 ? 'regions' : 'teams';
     split.textContent = months
       ? (n === 4 ? 'Winter, Spring, Summer, Autumn × 3 months' : n + ' teams × ' + teamSizeFor(cfg, n) + ' months')
-      : n + ' teams × ' + teamSizeFor(cfg, n) + ' marbles';
-    minus.disabled = months ? n <= MONTH_TEAM_COUNTS[0] : n <= TEAM_MIN;
-    plus.disabled = months ? n >= MONTH_TEAM_COUNTS[MONTH_TEAM_COUNTS.length - 1] : n >= TEAM_MAX;
+      : states
+        ? (n === 4 ? 'Northeast, Midwest, South, West' : n === 2 ? 'East vs West × 25 states' : n + ' teams × ' + teamSizeFor(cfg, n) + ' states')
+        : n + ' teams × ' + teamSizeFor(cfg, n) + ' marbles';
+    const [lo, hi] = teamCountRange(cfg);
+    minus.disabled = n <= lo;
+    plus.disabled = n >= hi;
     dots.textContent = '';
     for (let i = 0; i < n; i++) dots.append(h('i', { style: { '--tc': mt ? mt[i].color : TEAM_DOT_COLORS[i % TEAM_DOT_COLORS.length], '--i': i } }));
     if (last != null && last !== n) { mid.classList.remove('bump'); void mid.offsetWidth; mid.classList.add('bump'); }
@@ -482,7 +488,7 @@ export function renderReady({ cfg, marbles, teams }, ready, onChange) {
       t.label ? h('span', { class: 'team-label', text: t.label }) : null,
       h('span', { class: 'team-name', text: t.name }),
       h('span', { class: 'team-marbles' }, teamMarbles.map((m) => marbleEl(m, msz, { pad: 3 }))),
-      h('span', { class: 'team-sub', text: marbles.filter((m) => m.team === idx).length + (cfg.look === 'months' ? ' months' : ' marbles') }),
+      h('span', { class: 'team-sub', text: marbles.filter((m) => m.team === idx).length + (cfg.look === 'months' ? ' months' : cfg.look === 'states' ? ' states' : ' marbles') }),
       owner ? null : h('span', { class: 'free-tag', text: 'Tap to claim' }));
       cards.append(card);
     });
@@ -824,7 +830,7 @@ export function renderWinner({ marble, team, player, cheered }) {
     h('div', { class: 'trophy' }, ic('trophy')),
     h('div', { class: 'winner-label outlined', text: 'WINNER!' }),
     m,
-    h('div', { class: 'winner-name outlined', text: marble.month != null ? marble.name.toUpperCase() + ' WINS!' : marble.name }),
+    h('div', { class: 'winner-name outlined', text: marble.month != null || marble.state ? marble.name.toUpperCase() + ' WINS!' : marble.name }),
   );
   if (team) {
     root.append(h('div', { class: 'winner-team', style: { '--tc': team.color } },

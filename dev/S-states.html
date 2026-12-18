@@ -1,0 +1,50 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="../css/fonts.css">
+<title>US States marbles</title>
+<style>
+  html,body{margin:0;background:linear-gradient(#4fc3ff,#bfe9ff);font-family:'Nunito',sans-serif;color:#1d2b53}
+  h1{font-family:'Lilita One',sans-serif;font-size:40px;text-align:center;margin:14px 0 4px;color:#fff;-webkit-text-stroke:2px #1d2b53;paint-order:stroke}
+  canvas{display:block;margin:0 auto}
+</style></head>
+<body>
+<h1>All 50 US States</h1>
+<canvas id="c"></canvas>
+<script type="module">
+import { Juice } from '../js/juice.js';
+import { makeMarbles } from '../js/looks.js';
+import { loadStateFlags } from '../js/states.js';
+await document.fonts.ready;
+await Promise.all([document.fonts.load("40px 'Lilita One'"), document.fonts.load("800 20px 'Nunito'")]);
+await import('../js/flags.js');
+await loadStateFlags();
+const zoom = new URLSearchParams(location.search).get('zoom');
+const marbles = makeMarbles({ mode: 'solo', look: 'states', soloCount: 20, teamCount: 2 })
+  .sort((a, b) => a.name.localeCompare(b.name));
+const juice = new Juice();
+const cv = document.getElementById('c');
+const W = Math.min(innerWidth, 820);
+const cols = zoom ? 4 : 7, cw = W / cols, rh = zoom ? 190 : 122, r = zoom ? 66 : 40;
+const list = zoom ? marbles.filter((m) => ['CA', 'TX', 'NY', 'WY', 'OH', 'AK', 'NM', 'KS'].includes(m.state)) : marbles;
+const H = Math.ceil(list.length / cols) * rh + (zoom ? 20 : 110);
+const dpr = Math.min(2, devicePixelRatio || 1);
+cv.width = W * dpr; cv.height = H * dpr; cv.style.width = W + 'px'; cv.style.height = H + 'px';
+const ctx = cv.getContext('2d');
+function draw() {
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, W, H);
+  list.forEach((m, i) => {
+    const x = cw * (i % cols) + cw / 2, y = r + 10 + Math.floor(i / cols) * rh;
+    juice.drawMarble(ctx, m, { x, y, r, vx: 0, vy: 0, rot: 0, highlighted: false });
+    ctx.font = `${zoom ? 22 : 15}px 'Lilita One'`; ctx.textAlign = 'center';
+    ctx.lineWidth = 4; ctx.strokeStyle = '#1d2b53'; ctx.fillStyle = '#fff';
+    ctx.strokeText(m.name, x, y + r + (zoom ? 26 : 19)); ctx.fillText(m.name, x, y + r + (zoom ? 26 : 19));
+  });
+  if (!zoom) {
+    const y = H - 60;
+    list.forEach((m, i) => juice.drawMarble(ctx, m, { x: 18 + (i % 25) * ((W - 36) / 24), y: y + Math.floor(i / 25) * 36, r: 14, vx: 0, vy: 0, rot: 0.3, highlighted: false }));
+  }
+}
+let n = 0; (function loop() { juice.update(1 / 60); draw(); if (n++ < 20) requestAnimationFrame(loop); })();
+</script>
+</body></html>

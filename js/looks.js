@@ -1,6 +1,7 @@
 // Marble identities: names, colors, labels (owner: C). Pure, deterministic, no DOM.
 import { marbleCountFor, TEAM_MIN, TEAM_MAX, validTeamCount } from './config.js';
 import { MONTHS, monthTeams } from './months.js';
+import { STATES, stateTeams } from './states.js';
 
 // Countries come from E's flags.js (so `flag` codes match paintFlag). Guarded: if flags.js is
 // missing or fails to load, the fallback list below is used and nothing else breaks.
@@ -85,6 +86,12 @@ function teamCountOf(cfg) {
 export function teamInfo(cfg) {
   if (!cfg || cfg.mode !== 'teams') return [];
   const look = cfg.look || 'colors';
+  if (look === 'states') {
+    // regions (4), East/West (2) or color teams (5, 10); the team disc shows its first state
+    return stateTeams(validTeamCount(cfg, cfg.teamCount)).map((t, index) => ({
+      index, name: t.name, color: t.color, label: '', flag: STATES[t.states[0]].code, trail: t.color,
+    }));
+  }
   if (look === 'months') {
     // seasons (4) or even splits of the year; the team disc shows its first month
     return monthTeams(validTeamCount(cfg, cfg.teamCount)).map((t, index) => ({
@@ -109,6 +116,24 @@ export function makeMarbles(cfg) {
   const n = marbleCountFor(cfg);
   const look = cfg.look || 'colors';
   const out = [];
+  if (look === 'states') {
+    // 50 marbles, one per state, each wearing its real flag (painted through the flag pipeline).
+    // Teams: every marble keeps its state flag; the trail shows the team color.
+    const teams = cfg.mode === 'teams' ? stateTeams(validTeamCount(cfg, cfg.teamCount)) : null;
+    const teamOf = new Map();
+    if (teams) teams.forEach((t, ti) => t.states.forEach((si) => teamOf.set(si, ti)));
+    const spawnOrder = teams ? interleave(teams.map((t) => t.states)) : STATES.map((_, i) => i);
+    for (let id = 0; id < n; id++) {
+      const si = spawnOrder[id % spawnOrder.length];
+      const st = STATES[si];
+      const team = teams ? teamOf.get(si) : null;
+      out.push({
+        id, name: st.name, color: st.trail, label: '', team,
+        flag: st.code, trail: teams ? teams[team].color : st.trail, state: st.abbr,
+      });
+    }
+    return out;
+  }
   if (look === 'months') {
     // 12 marbles, one per month, each with its own design (painted through the flag pipeline).
     // Teams: every marble keeps its month design; the trail shows the team color.

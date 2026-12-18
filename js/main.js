@@ -11,6 +11,7 @@
 //     attached the corner shows the pause button and the pause overlay drives it (Restart / Exit only if provided).
 
 import { DEFAULT_CONFIG, marbleCountFor, TEAM_MIN, TEAM_MAX, validTeamCount } from './config.js';
+import { loadStateFlags } from './states.js';
 import * as ui from './ui.js';
 import * as uisfx from './uisfx.js';
 
@@ -68,7 +69,7 @@ function loadCfg() {
   const out = c && typeof c === 'object' ? { ...DEFAULT_CONFIG, ...c } : { ...DEFAULT_CONFIG };
   // v2: Countries became the default look; settings saved before that switch to it once.
   if (!c || c.cfgV !== 2) { out.look = DEFAULT_CONFIG.look; out.cfgV = 2; }
-  out.teamCount = validTeamCount(out, Math.max(TEAM_MIN, Math.min(TEAM_MAX, Number(out.teamCount) || TEAM_MIN)));
+  out.teamCount = validTeamCount(out, out.teamCount);
   return out;
 }
 function saveCfg(c) {
@@ -305,10 +306,12 @@ function goSetup(dir = 'fwd') {
   music('menu');
 }
 
-function goReady() {
+async function goReady() {
   checkTheme(setupCfg, true);
   cfg = { ...setupCfg };
   saveCfg(cfg);
+  // US States: the 50 flag images must be decoded before the marbles are drawn (cached sprites)
+  if (cfg.look === 'states') { const s0 = session; await safe(() => loadStateFlags(), 4000); if (s0 !== session) return; }
   marbles = M.makeMarbles(cfg);
   teams = cfg.mode === 'teams' ? M.teamInfo(cfg) : [];
   const want = cfg.mode === 'teams' ? Math.min(MAX_PLAYERS, cfg.teamCount) : 0;

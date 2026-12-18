@@ -10,6 +10,7 @@
 // guarded, so a missing piece degrades instead of breaking the tournament.
 
 import { COUNTRIES, paintFlag, flagEmoji } from './flags.js';
+import { STATES, loadStateFlags } from './states.js';
 import { icon } from './icons.js';
 import * as uisfx from './uisfx.js';
 
@@ -106,7 +107,7 @@ const CODE3 = {
   CR: 'CRC', ET: 'ETH', SN: 'SEN', CM: 'CMR', CI: 'CIV', EE: 'EST', LT: 'LTU', TN: 'TUN', DZ: 'ALG', BG: 'BUL', KZ: 'KAZ', GE: 'GEO',
   TT: 'TTO', PA: 'PAN',
 };
-const code3 = (m) => CODE3[m.flag] || m.name.replace(/[^A-Za-z]/g, '').slice(0, 3).toUpperCase();
+const code3 = (m) => m.state || CODE3[m.flag] || m.name.replace(/[^A-Za-z]/g, '').slice(0, 3).toUpperCase();
 
 /** A country name that never breaks mid-word: fitNames() swaps in the 3-letter code if it can't fit. */
 function nameEl(m, lines = 1, cls = 'tny-nm') {
@@ -357,18 +358,34 @@ class Tournament {
   }
 
   // ---------------------------------------------------------------- setup
+  // Field: 'countries' (56 nations, default) or 'states' (all 50 US states). Same format either way:
+  // 4 heats (14 each, or 13/13/12/12) → 2 semis → Grand Finale.
+  get noun() { return this.field === 'states' ? 'states' : 'nations'; }
   setup() {
-    const fav = FAVORITES.map((c) => COUNTRIES.find((x) => x.code === c)).filter(Boolean);
-    const rest = shuffle(COUNTRIES.filter((c) => !FAVORITES.includes(c.code)));
-    const pool = fav.concat(rest).slice(0, TOTAL);
-    shuffle(pool);
-    this.marbles = pool.map((c, i) => ({
-      id: i, name: c.name, color: c.trail, label: flagEmoji(c.code), team: null, flag: c.code, trail: c.trail,
-    }));
+    this.field = this.field || 'countries';
+    if (this.field === 'states') {
+      this.marbles = shuffle(STATES.slice()).map((st, i) => ({
+        id: i, name: st.name, color: st.trail, label: '', team: null, flag: st.code, trail: st.trail, state: st.abbr,
+      }));
+    } else {
+      const fav = FAVORITES.map((c) => COUNTRIES.find((x) => x.code === c)).filter(Boolean);
+      const rest = shuffle(COUNTRIES.filter((c) => !FAVORITES.includes(c.code)));
+      const pool = fav.concat(rest).slice(0, TOTAL);
+      shuffle(pool);
+      this.marbles = pool.map((c, i) => ({
+        id: i, name: c.name, color: c.trail, label: flagEmoji(c.code), team: null, flag: c.code, trail: c.trail,
+      }));
+    }
+    this.total = this.marbles.length;
     this.byId = new Map(this.marbles.map((m) => [m.id, m]));
     const ids = shuffle(this.marbles.map((m) => m.id));
     this.heats = [];
-    for (let i = 0; i < HEATS; i++) this.heats.push({ ids: ids.slice(i * HEAT_SIZE, (i + 1) * HEAT_SIZE), result: null });
+    // split as evenly as possible (56 → 14 each, 50 → 13, 13, 12, 12)
+    for (let i = 0, at = 0; i < HEATS; i++) {
+      const n = Math.floor(ids.length / HEATS) + (i < ids.length % HEATS ? 1 : 0);
+      this.heats.push({ ids: ids.slice(at, at + n), result: null });
+      at += n;
+    }
     this.semis = [];
     for (let i = 0; i < SEMIS; i++) this.semis.push({ ids: null, result: null });
     this.final = { ids: null, out: [], rounds: 0, winner: null };
@@ -462,7 +479,38 @@ class Tournament {
     const pickTxt = h('span', { class: 'tny-lbl-t' }, 'Tap a flag to cheer for it!');
     const pickLbl = h('div', { class: 'tny-pick-lbl' }, ic('star'), pickTxt);
     const cells = new Map();
-    for (const m of this.marbles.slice().sort((a, b) => a.name.localeCompare(b.name))) {
+    const titleTop = h('span');
+    const tag = h('div', { class: 'tny-tag' });
+    // Field picker: Countries (default) or US States
+    const fieldBtns = [['countries', 'Countries', 'countries'], ['states', 'US States', 'states']].map(([id, text, icn]) => {
+      const b = h('button', { class: 'tny-field-btn' + (this.field === id ? ' on' : ''), 'aria-pressed': String(this.field === id) }, lbl(icn, text));
+      b.addEventListener('click', async () => {
+        if (this.field === id || this.switching) return;
+        this.switching = true;
+        uisfx.toggle(true);
+        if (id === 'states') await loadStateFlags();
+        this.field = id;
+        this.pick = null;
+        this.setup();
+        for (const [fid, fb] of fieldMap) { fb.classList.toggle('on', fid === id); fb.setAttribute('aria-pressed', String(fid === id)); }
+        fill();
+        this.switching = false;
+      });
+      return [id, b];
+    });
+    const fieldMap = new Map(fieldBtns);
+    const fill = () => {
+      titleTop.textContent = '';
+      titleTop.append(bigText(this.field === 'states' ? 'US STATES' : 'COUNTRIES'));
+      tag.textContent = `${this.total} ${this.noun} · 1 champion`;
+      grid.textContent = '';
+      cells.clear();
+      pickTxt.textContent = 'Tap a flag to cheer for it!';
+      pickLbl.classList.remove('on');
+      for (const m of this.marbles.slice().sort((a, b) => a.name.localeCompare(b.name))) addCell(m);
+      try { fitNames(grid); } catch (e) { /* optional */ }
+    };
+    const addCell = (m) => {
       const cell = h('button', { class: 'tny-flagcell', 'aria-label': m.name },
         flagBall(m.flag, 72), nameEl(m, 2, 'tny-flagname'));
       cell.addEventListener('click', () => {
@@ -474,13 +522,15 @@ class Tournament {
       });
       cells.set(m.id, cell);
       grid.append(cell);
-    }
+    };
+    fill();
     const go = h('button', { class: 'tny-btn tny-lime tny-xl tny-go' }, lbl('play', 'START', true));
     const el = h('div', { class: 'tny-intro' },
       h('div', { class: 'tny-intro-head' },
         h('div', { class: 'tny-trophy' }, ic('trophy', 'tny-deco tny-gold-ic')),
-        h('div', { class: 'tny-title' }, bigText('COUNTRIES'), bigText('TOURNAMENT', 'tny-gold')),
-        h('div', { class: 'tny-tag' }, `${TOTAL} nations · 1 champion`),
+        h('div', { class: 'tny-field' }, fieldBtns.map(([, b]) => b)),
+        h('div', { class: 'tny-title' }, titleTop, bigText('TOURNAMENT', 'tny-gold')),
+        tag,
         h('div', { class: 'tny-format' },
           h('span', { class: 'tny-step' }, lbl('flag-checkered', `${HEATS} Heats`)), h('span', { class: 'tny-arrow' }, ic('caret-right')),
           h('span', { class: 'tny-step' }, lbl('medal', `${SEMIS} Semis`)), h('span', { class: 'tny-arrow' }, ic('caret-right')),
@@ -530,8 +580,8 @@ class Tournament {
 
     const stepIdx = next.kind === 'heat' ? 0 : next.kind === 'semi' ? 1 : 2;
     const label = next.kind === 'heat' ? `HEAT ${next.index + 1} of ${HEATS}` : next.kind === 'semi' ? `SEMI-FINAL ${next.index + 1}` : 'GRAND FINALE';
-    const sub = next.kind === 'heat' ? `${HEAT_SIZE} nations · top ${HEAT_ADV} go through`
-      : next.kind === 'semi' ? `${SEMI_SIZE} nations · top ${SEMI_ADV} go through` : `${SEMIS * SEMI_ADV} nations · last place is out every race`;
+    const sub = next.kind === 'heat' ? `${this.heats[next.index].ids.length} ${this.noun} · top ${HEAT_ADV} go through`
+      : next.kind === 'semi' ? `${SEMI_SIZE} ${this.noun} · top ${SEMI_ADV} go through` : `${SEMIS * SEMI_ADV} ${this.noun} · last place is out every race`;
     const goTxt = next.kind === 'heat' ? `RACE HEAT ${next.index + 1}` : next.kind === 'semi' ? `RACE SEMI ${next.index + 1}` : 'TO THE FINALE';
 
     const go = h('button', { class: 'tny-btn tny-lime tny-lg tny-go' }, lbl('play', goTxt, true));
@@ -541,7 +591,7 @@ class Tournament {
         h('div', { class: 'tny-h1' }, bigText(label, stepIdx === 2 ? 'tny-gold' : '')),
         h('div', { class: 'tny-row tny-pills' },
           h('span', { class: 'tny-pill tny-pill-sun' }, sub),
-          h('span', { class: 'tny-pill' }, lbl('countries', `${alive} nations left`)))),
+          h('span', { class: 'tny-pill' }, lbl(this.field === 'states' ? 'states' : 'countries', `${alive} ${this.noun} left`)))),
       h('div', { class: 'tny-bracket-body' },
         h('div', { class: 'tny-bcol tny-bcol-heats' }, h('div', { class: 'tny-bcol-h' }, lbl('flag-checkered', 'Heats')), h('div', { class: 'tny-bcards' }, heatCards)),
         h('div', { class: 'tny-bcol tny-bcol-semis' }, h('div', { class: 'tny-bcol-h' }, lbl('medal', 'Semis')), h('div', { class: 'tny-bcards' }, semiCards)),
@@ -892,7 +942,7 @@ class Tournament {
     const done = await this.runRace({
       ids: group.ids, stageLabel: kind === 'heat' ? `HEAT ${index + 1}/${HEATS}` : `SEMI ${index + 1}/${SEMIS}`,
       goalLabel: `TOP ${adv} GO THROUGH`, cutoff: adv, mode: 'qualify',
-      bannerText: big, bannerSub: `${group.ids.length} nations · top ${adv} go through!`,
+      bannerText: big, bannerSub: `${group.ids.length} ${this.noun} · top ${adv} go through!`,
     });
     // ranking: finishers → unfinished (by progress) → fallen (fell later = better)
     const seen = new Set();
@@ -963,7 +1013,7 @@ class Tournament {
       h('div', { class: 'tny-top' },
         h('div', { class: 'tny-crown' }, ic('crown', 'tny-deco tny-gold-ic')),
         h('div', { class: 'tny-h1 tny-huge' }, bigText('GRAND FINALE', 'tny-gold')),
-        h('div', { class: 'tny-row tny-pills' }, h('span', { class: 'tny-pill tny-pill-sun' }, `${this.final.ids.length} nations · last place is OUT every race · until ONE is left!`))),
+        h('div', { class: 'tny-row tny-pills' }, h('span', { class: 'tny-pill tny-pill-sun' }, `${this.final.ids.length} ${this.noun} · last place is OUT every race · until ONE is left!`))),
       h('div', { class: 'tny-panel tny-panel-clear' }, grid),
       h('div', { class: 'tny-bottom tny-bottom-col' }, h('div', { class: 'tny-auto' }, bar), go));
     this.show(el);
@@ -1007,7 +1057,7 @@ class Tournament {
       const done = await this.runRace({
         ids: state.alive.slice(), stageLabel: `FINALE · ROUND ${round}`,
         goalLabel: n === 2 ? 'WINNER TAKES ALL' : 'LAST PLACE IS OUT', goalIcon: n === 2 ? 'trophy' : 'skull', cutoff: n - 1, mode: 'elim',
-        bannerText: n === 2 ? 'THE FINAL RACE!' : `FINALE ROUND ${round}`, bannerSub: n === 2 ? 'winner takes the trophy!' : `${n} nations left`,
+        bannerText: n === 2 ? 'THE FINAL RACE!' : `FINALE ROUND ${round}`, bannerSub: n === 2 ? 'winner takes the trophy!' : `${n} ${this.noun} left`,
         round,
       });
       const res = this.resolve(state, done);
@@ -1061,7 +1111,7 @@ class Tournament {
     const el = h('div', { class: 'tny-finround' },
       h('div', { class: 'tny-top' },
         h('div', { class: 'tny-h1' }, bigText(`FINALE · ROUND ${round}`)),
-        h('div', { class: 'tny-row tny-pills' }, h('span', { class: 'tny-pill tny-pill-sun' }, n === 2 ? lbl('lightning', 'Only 2 left: the next race decides the CHAMPION!') : `${n} nations still in`))),
+        h('div', { class: 'tny-row tny-pills' }, h('span', { class: 'tny-pill tny-pill-sun' }, n === 2 ? lbl('lightning', 'Only 2 left: the next race decides the CHAMPION!') : `${n} ${this.noun} still in`))),
       h('div', { class: 'tny-panel tny-panel-clear' },
         h('div', { class: 'tny-sec-h out' }, res.eliminated.length > 1 ? `OUT (${res.eliminated.length})` : 'OUT'), outRow,
         h('div', { class: 'tny-sec-h' }, 'STILL IN'), left),
@@ -1096,7 +1146,7 @@ class Tournament {
         h('div', { class: 'tny-kicker' }, ic('trophy'), h('span', { class: 'tny-lbl-t' }, 'TOURNAMENT CHAMPION'), ic('trophy')),
         h('div', { class: 'tny-champ-ball' }, flagBall(champ.flag, 360, 'tny-big-ball'), h('span', { class: 'tny-champ-crown' }, ic('crown', 'tny-deco tny-gold-ic'))),
         h('div', { class: 'tny-champ-name' }, bigText(champ.name.toUpperCase(), 'tny-gold')),
-        h('div', { class: 'tny-pill tny-pill-sun tny-champ-sub' }, isPick ? lbl('star', `YOUR COUNTRY WON! Beat ${TOTAL - 1} nations!`) : `Beat ${TOTAL - 1} nations!`),
+        h('div', { class: 'tny-pill tny-pill-sun tny-champ-sub' }, isPick ? lbl('star', `YOUR ${this.field === 'states' ? 'STATE' : 'COUNTRY'} WON! Beat ${this.total - 1} ${this.noun}!`) : `Beat ${this.total - 1} ${this.noun}!`),
         h('div', { class: 'tny-journey' }, journey),
         podium),
       h('div', { class: 'tny-bottom' }, home, again));

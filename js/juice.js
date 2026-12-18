@@ -444,7 +444,8 @@ export class Juice {
     const id = info.id;
     const rk = Math.round(r * 2) / 2;
     const flag = info.flag || '';
-    const key = rk + '|' + (info.label || '') + '|' + info.color + '|' + flag + '|' + (flag ? flagsGen : 0);
+    const fr = flag && FLAGS && FLAGS.flagsRev ? FLAGS.flagsRev() : 0;   // state flag images arriving
+    const key = rk + '|' + (info.label || '') + '|' + info.color + '|' + flag + '|' + (flag ? flagsGen + '.' + fr : 0);
     let e = this.marbles.get(id);
     if (!e) {
       e = {
