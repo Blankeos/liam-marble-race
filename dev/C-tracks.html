@@ -1,0 +1,267 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>C · tracks harness</title>
+<style>
+  :root { --ink: #1d2b53; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    font: 800 12px ui-rounded, "SF Pro Rounded", "Arial Rounded MT Bold", system-ui, sans-serif; color: var(--ink);
+    background: linear-gradient(#4fc3ff, #bfe9ff 70%, #e8f7ff); overflow: hidden;
+  }
+  header { display: flex; gap: 8px; align-items: center; padding: 8px 12px; }
+  header h1 { font-size: 16px; margin: 0 8px 0 0; }
+  button, label.tog {
+    font: inherit; font-size: 13px; color: var(--ink); background: #ffd23f; border: 3px solid var(--ink); border-radius: 12px;
+    padding: 5px 12px; box-shadow: 0 4px 0 var(--ink); cursor: pointer;
+  }
+  button:active { transform: translateY(3px); box-shadow: 0 1px 0 var(--ink); }
+  label.tog { background: #fff; display: inline-flex; gap: 6px; align-items: center; }
+  #stress { margin-left: auto; background: rgba(255,255,255,.7); border-radius: 10px; padding: 4px 8px; max-width: 420px; }
+  main { display: flex; gap: 10px; padding: 0 12px; }
+  #minis { display: flex; gap: 8px; }
+  .mini { width: 112px; cursor: pointer; }
+  .mini.sel .cv { outline: 4px solid #ff4f9a; border-radius: 6px; }
+  .mini .cap { height: 30px; line-height: 1.15; }
+  .mini .cv { display: block; width: 112px; height: 560px; }
+  .mini .rep { font-weight: 700; font-size: 10.5px; line-height: 1.25; margin-top: 4px; }
+  .ok { color: #137a2a; } .bad { color: #c1121f; }
+  #detailWrap { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+  #detail { width: 100%; height: 640px; display: block; border-radius: 12px; border: 3px solid var(--ink); }
+  #dinfo { min-height: 30px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>🏁 C · tracks</h1>
+  <button id="regen">🎲 Regenerate</button>
+  <button id="race">▶ Race it (A physics)</button>
+  <label class="tog"><input type="checkbox" id="debug"> debug rects</label>
+  <div id="stress">stress test…</div>
+</header>
+<main>
+  <div id="minis"></div>
+  <div id="detailWrap">
+    <div id="dinfo"></div>
+    <canvas id="detail"></canvas>
+  </div>
+</main>
+<script type="module">
+import { generateTrack, drawTrack, THEMES, pitBudget } from '../js/tracks.js';
+import { makeMarbles } from '../js/looks.js';
+import { minEliminations, MARBLE_RADIUS } from '../js/config.js';
+import { checkTrack } from './C-check.js';
+
+let CONFIGS = [
+  { theme: 'algodoo', alive: 40, speed: 'short', round: 1 },
+  { theme: 'sky', alive: 40, speed: 'normal', round: 2 },
+  { theme: 'space', alive: 40, speed: 'short', round: 3 },
+  { theme: 'candy', alive: 20, speed: 'normal', round: 4 },
+  { theme: 'algodoo', alive: 10, speed: 'short', round: 5 },
+  { theme: 'sky', alive: 2, speed: 'normal', round: 6 },
+];
+// ?theme=algodoo forces every slot to one theme
+const forceTheme = new URLSearchParams(location.search).get('theme');
+if (forceTheme && THEMES[forceTheme]) CONFIGS = CONFIGS.map((c) => ({ ...c, theme: forceTheme }));
+// flags painter from E (optional): flag marbles fill the whole sphere, like the Algodoo videos
+let FLAGS = null;
+try { FLAGS = await import('../js/flags.js'); } catch (e) { FLAGS = null; }
+const DPR = Math.min(2, window.devicePixelRatio || 1);
+const params = new URLSearchParams(location.search);
+let baseSeed = Number(params.get('seed')) || (Math.random() * 1e9) >>> 0;
+const prevSig = CONFIGS.map(() => '');
+let slots = [];
+let sel = Number(params.get('sel')) || 0;
+
+const minis = document.getElementById('minis');
+CONFIGS.forEach((c, i) => {
+  const el = document.createElement('div');
+  el.className = 'mini';
+  el.innerHTML = `<div class="cap">${THEMES[c.theme].emoji} ${c.theme} · ${c.alive} left<br>${c.speed} · round ${c.round}</div><canvas class="cv"></canvas><div class="rep"></div>`;
+  el.onclick = () => { sel = i; stopRace(); renderAll(); };
+  minis.appendChild(el);
+});
+
+function generate() {
+  slots = CONFIGS.map((c, i) => {
+    const minElims = minEliminations(c.alive, c.speed);
+    const track = generateTrack({ seed: baseSeed + i * 1013, round: c.round, themeId: c.theme, aliveCount: c.alive, minElims, prevSignature: prevSig[i] });
+    const differs = track.signature !== prevSig[i];
+    prevSig[i] = track.signature;
+    return { c, track, check: checkTrack(track), minElims, differs };
+  });
+}
+
+function renderMini(i) {
+  const { c, track, check, minElims, differs } = slots[i];
+  const el = minis.children[i];
+  el.classList.toggle('sel', i === sel);
+  const cv = el.querySelector('canvas');
+  const W = cv.clientWidth, H = cv.clientHeight;
+  cv.width = W * DPR; cv.height = H * DPR;
+  const ctx = cv.getContext('2d');
+  const s = Math.min(W / 1040, H / (track.height + 420));
+  ctx.setTransform(DPR * s, 0, 0, DPR * s, DPR * (W - 1000 * s) / 2, DPR * 400 * s);
+  drawTrack(ctx, track, THEMES[c.theme], 0);
+  for (const is of check.issues) {
+    ctx.fillStyle = 'rgba(255,0,0,.8)'; ctx.beginPath(); ctx.arc(is.x, is.y, 40, 0, 7); ctx.fill();
+  }
+  const st = check.stats, bud = pitBudget(c.alive, minElims);
+  const n = check.issues.length;
+  el.querySelector('.rep').innerHTML =
+    `<div class="${n ? 'bad' : 'ok'}">${n ? '⚠ ' + n + ' issue' + (n > 1 ? 's' : '') : '✔ no issues'}</div>` +
+    check.issues.slice(0, 3).map((x) => `<div class="bad">${x.type}: ${x.msg}</div>`).join('') +
+    `<div>h ${track.height} · ${st.pegs}p ${st.bumpers}b ${st.spinners}s</div>` +
+    `<div>pits ${st.pits} in ${st.pitRows} rows</div>` +
+    `<div>pit elims want ≈${bud.expected.toFixed(1)} (est ${(st.estCatch * c.alive).toFixed(1)})</div>` +
+    `<div>${differs ? 'new layout ✔' : '<span class=bad>same as prev!</span>'}</div>` +
+    `<div style="opacity:.6;word-break:break-all">${track.signature.split('|').map((p) => p[0]).join('')}</div>`;
+}
+
+// ---- detail view: scrolling camera, or a real race with A's physics ----
+const dcv = document.getElementById('detail');
+const dctx = dcv.getContext('2d');
+let race = null, camY = 0, last = performance.now(), simT = 0, physics = null;
+const dinfo = document.getElementById('dinfo');
+
+async function startRace() {
+  if (!physics) {
+    try { physics = await import('../js/physics.js'); } catch (e) { dinfo.textContent = 'physics.js not available: ' + e.message; return; }
+  }
+  const { c, track } = slots[sel];
+  for (const p of track.pegs) p.hitT = -1;
+  const { World } = physics;
+  const n = c.alive;
+  const infos = makeMarbles({ mode: 'solo', soloCount: n, look: c.theme === 'algodoo' ? 'flags' : ['colors', 'emojis', 'flags'][sel % 3] });
+  const w = new World(track, n, baseSeed & 0xffff);
+  const sp = track.spawn, gap = MARBLE_RADIUS * 2 + 6, cols = Math.floor((sp.x1 - sp.x0) / gap);
+  for (let i = 0; i < n; i++) w.addMarble(sp.x0 + gap / 2 + (i % cols) * gap + (w.rand() - 0.5) * 6, sp.y1 - gap / 2 - Math.floor(i / cols) * gap);
+  race = { w, infos, n, fell: 0, finished: 0, acc: 0 };
+}
+function stopRace() { race = null; simT = 0; camY = -300; }
+
+function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  if (!slots.length) return requestAnimationFrame(frame);
+  const { c, track } = slots[sel];
+  const W = dcv.clientWidth, H = dcv.clientHeight;
+  if (dcv.width !== W * DPR || dcv.height !== H * DPR) { dcv.width = W * DPR; dcv.height = H * DPR; }
+  const zoom = Number(params.get('zoom')) || 1;
+  const s = W / 1000 * zoom, ox = (W - 1000 * s) / 2 + (Number(params.get('panx')) || 0) * s;
+  const viewH = H / s;
+  if (race) {
+    const { w } = race;
+    race.acc += dt;
+    while (race.acc >= physics.STEP) {
+      w.step(); race.acc -= physics.STEP;
+      for (let e = 0; e < w.evCount; e++) (w.evType[e] === physics.EV_FALL ? race.fell++ : race.finished++);
+      w.evCount = 0;
+    }
+    simT = w.t;
+    // camera: follow the leading half of the active marbles
+    const ys = [];
+    for (let i = 0; i < race.n; i++) if (w.state[i] === physics.ACTIVE) ys.push(w.y[i]);
+    ys.sort((a, b) => b - a);
+    const target = ys.length ? ys[Math.floor(ys.length * 0.3)] - viewH * 0.45 : track.height - viewH;
+    camY += (target - camY) * Math.min(1, dt * 3);
+    dinfo.innerHTML = `t ${simT.toFixed(1)}s · finished ${race.finished}/${race.n} · fell into pits <b>${race.fell}</b> (want ≈${pitBudget(c.alive, slots[sel].minElims).expected.toFixed(1)})`;
+  } else {
+    simT += dt;
+    if (params.has('cam')) camY = Number(params.get('cam')); else camY += dt * 260;
+    if (camY > track.height - viewH + 100) camY = -300;
+    // fake bumper hits so the flash/squash shows
+    for (const p of track.pegs) if (p.kind === 'bumper' && Math.random() < dt * 0.6) p.hitT = simT;
+    dinfo.innerHTML = `Selected: ${THEMES[c.theme].name}, ${c.alive} marbles, ${c.speed}. Seed ${baseSeed}. Signature: <span style="font-weight:600;font-size:10px">${track.signature}</span>`;
+  }
+  camY = Math.max(-420, Math.min(track.height - viewH + 40, camY));
+  dctx.setTransform(1, 0, 0, 1, 0, 0);
+  dctx.clearRect(0, 0, dcv.width, dcv.height);
+  dctx.setTransform(DPR * s, 0, 0, DPR * s, ox * DPR, -camY * DPR * s);
+  drawTrack(dctx, track, THEMES[c.theme], simT);
+  if (document.getElementById('debug').checked) drawDebug(dctx, track);
+  if (race) drawMarbles(dctx, race);
+  else drawScaleMarbles(dctx, track);
+  requestAnimationFrame(frame);
+}
+
+function drawMarbles(ctx, r) {
+  const { w, infos } = r;
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.font = '17px system-ui';
+  for (let i = 0; i < r.n; i++) {
+    if (w.state[i] === physics.GONE) continue;
+    const x = w.x[i], y = w.y[i], m = infos[i];
+    ctx.fillStyle = '#1d2b53'; ctx.beginPath(); ctx.arc(x, y, MARBLE_RADIUS + 2, 0, 7); ctx.fill();
+    ctx.fillStyle = m.color; ctx.beginPath(); ctx.arc(x, y, MARBLE_RADIUS, 0, 7); ctx.fill();
+    if (m.flag && FLAGS) {
+      ctx.save(); ctx.beginPath(); ctx.arc(x, y, MARBLE_RADIUS, 0, 7); ctx.clip();
+      FLAGS.paintFlag(ctx, m.flag, x - MARBLE_RADIUS * 1.5, y - MARBLE_RADIUS, MARBLE_RADIUS * 3, MARBLE_RADIUS * 2);
+      ctx.restore();
+    } else if (m.label) ctx.fillText(m.label, x, y + 1);
+    ctx.fillStyle = 'rgba(255,255,255,.8)'; ctx.beginPath(); ctx.arc(x - 5, y - 5, 3.5, 0, 7); ctx.fill();
+  }
+}
+// a few marble-sized dots in the spawn so the scale is visible
+const scaleFlags = makeMarbles({ mode: 'solo', soloCount: 24, look: 'flags' });
+function drawScaleMarbles(ctx, track) {
+  const sp = track.spawn, cols = ['#ff3b3b', '#2f7bff', '#ffd23f', '#2fd05a', '#8a5cff', '#ff8a1f'];
+  if (FLAGS && slots[sel].c.theme === 'algodoo') { // flag marbles with soft trails, Algodoo style
+    for (let i = 0; i < 24; i++) {
+      const m = scaleFlags[i];
+      const x = sp.x0 + 20 + (i % 12) * 66, y = sp.y1 - 20 - Math.floor(i / 12) * 40;
+      const gr = ctx.createLinearGradient(x, y - 70, x, y);
+      gr.addColorStop(0, m.trail + '00'); gr.addColorStop(1, m.trail + 'aa');
+      ctx.fillStyle = gr; ctx.fillRect(x - MARBLE_RADIUS, y - 70, MARBLE_RADIUS * 2, 70);
+      ctx.save(); ctx.beginPath(); ctx.arc(x, y, MARBLE_RADIUS, 0, 7); ctx.clip();
+      FLAGS.paintFlag(ctx, m.flag, x - MARBLE_RADIUS * 1.5, y - MARBLE_RADIUS, MARBLE_RADIUS * 3, MARBLE_RADIUS * 2);
+      ctx.restore();
+    }
+    return;
+  }
+  for (let i = 0; i < 24; i++) {
+    const x = sp.x0 + 20 + (i % 12) * 66, y = sp.y1 - 20 - Math.floor(i / 12) * 40;
+    ctx.fillStyle = '#1d2b53'; ctx.beginPath(); ctx.arc(x, y, MARBLE_RADIUS + 2, 0, 7); ctx.fill();
+    ctx.fillStyle = cols[i % 6]; ctx.beginPath(); ctx.arc(x, y, MARBLE_RADIUS, 0, 7); ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,.8)'; ctx.beginPath(); ctx.arc(x - 5, y - 5, 3.5, 0, 7); ctx.fill();
+  }
+}
+function drawDebug(ctx, track) {
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = 'rgba(0,200,0,.9)'; const sp = track.spawn; ctx.strokeRect(sp.x0, sp.y0, sp.x1 - sp.x0, sp.y1 - sp.y0);
+  ctx.strokeStyle = 'rgba(255,0,0,.9)'; for (const p of track.pits) ctx.strokeRect(p.x, p.y, p.w, p.h);
+  ctx.strokeStyle = 'rgba(0,0,255,.9)'; const b = track.basin; ctx.strokeRect(b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0);
+  ctx.strokeStyle = 'magenta'; ctx.beginPath(); ctx.moveTo(0, track.finishY); ctx.lineTo(1000, track.finishY); ctx.stroke();
+  for (const is of slots[sel].check.issues) { ctx.strokeStyle = 'red'; ctx.beginPath(); ctx.arc(is.x, is.y, 30, 0, 7); ctx.stroke(); }
+}
+
+function renderAll() { slots.forEach((_, i) => renderMini(i)); }
+
+document.getElementById('regen').onclick = () => { baseSeed = (baseSeed + 7919 * 13) >>> 0; stopRace(); generate(); renderAll(); };
+document.getElementById('race').onclick = () => { stopRace(); startRace(); };
+
+generate(); renderAll(); camY = -300;
+requestAnimationFrame(frame);
+
+// stress test: many random tracks through the checker
+setTimeout(() => {
+  const t0 = performance.now();
+  let bad = 0, kinds = {}, prev = '', same = 0, hmin = 1e9, hmax = 0;
+  const N = 150;
+  for (let k = 0; k < N; k++) {
+    const alive = [40, 39, 30, 20, 12, 6, 4, 3, 2][k % 9], speed = ['short', 'normal', 'long'][k % 3];
+    const tr = generateTrack({ seed: baseSeed + 99991 + k * 31, round: k % 9, themeId: 'sky', aliveCount: alive, minElims: minEliminations(alive, speed), prevSignature: prev });
+    if (tr.signature === prev) same++;
+    prev = tr.signature;
+    hmin = Math.min(hmin, tr.height); hmax = Math.max(hmax, tr.height);
+    const r = checkTrack(tr);
+    if (r.issues.length) bad++;
+    for (const i of r.issues) kinds[i.type] = (kinds[i.type] || 0) + 1;
+  }
+  const ms = (performance.now() - t0).toFixed(0);
+  document.getElementById('stress').innerHTML = `Stress: ${N} tracks in ${ms} ms · <span class="${bad ? 'bad' : 'ok'}">${bad} with issues</span> ${JSON.stringify(kinds)} · height ${hmin}–${hmax} · repeats ${same}`;
+}, 300);
+</script>
+</body>
+</html>

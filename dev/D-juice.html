@@ -1,0 +1,262 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>D — juice, fx and sky harness</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #4fc3ff; touch-action: manipulation;
+    font-family: ui-rounded, "SF Pro Rounded", "Arial Rounded MT Bold", system-ui, sans-serif; font-weight: 800; }
+  #sky { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 0; display: block; }
+  #app { position: fixed; inset: 0; z-index: 1; height: 100dvh; }
+  #race { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  #fx { position: fixed; inset: 0; z-index: 10; pointer-events: none; }
+  .panel { position: absolute; left: 8px; right: 8px; bottom: calc(8px + env(safe-area-inset-bottom)); display: flex; flex-wrap: wrap; gap: 6px;
+    justify-content: center; padding: 8px; background: rgba(29,43,83,0.55); border-radius: 18px; }
+  .panel.hidden { display: none; }
+  .panel button { font: inherit; font-size: 14px; color: #1d2b53; background: #fff; border: 3px solid #1d2b53; border-radius: 12px;
+    padding: 6px 10px; box-shadow: 0 4px 0 #1d2b53; }
+  .panel button:active { transform: translateY(3px); box-shadow: 0 1px 0 #1d2b53; }
+  .panel button.hot { background: #ffd23f; }
+  /* stand-in for B's always-visible corner sound controls: must stay tappable over #fx */
+  .hud-corner { position: fixed; top: calc(8px + env(safe-area-inset-top)); right: 8px; z-index: 20; display: flex; gap: 6px; }
+  .hud-corner button { width: 48px; height: 48px; font-size: 22px; border-radius: 14px; border: 3px solid #1d2b53; background: #fff;
+    box-shadow: 0 4px 0 #1d2b53; padding: 0; }
+  .hud-corner button.off { background: #c9d3e6; text-decoration: line-through; }
+  .fps { position: absolute; top: calc(8px + env(safe-area-inset-top)); left: 8px; color: #fff; font-size: 13px;
+    background: rgba(29,43,83,0.6); padding: 4px 8px; border-radius: 8px; }
+</style>
+</head>
+<body>
+<canvas id="sky"></canvas>
+<div id="app">
+  <section class="screen" id="screen-race">
+    <canvas id="race"></canvas>
+  </section>
+  <div class="fps" id="fps">fps</div>
+  <div class="panel" id="panel">
+    <button data-c="1">ELIM ×1</button><button data-c="2">×2</button><button data-c="3">×3</button>
+    <button data-c="4">×4</button><button data-c="5" class="hot">×5</button><button data-c="8" class="hot">MEGA ×8</button>
+    <button id="b-count">3-2-1 GO</button><button id="b-banner">Banner</button><button id="b-conf">Confetti</button>
+    <button id="b-rain">Rain</button><button id="b-fw">Fireworks</button><button id="b-flash">Flash</button><button id="b-shake">Shake</button>
+    <button id="b-pop">Pop 5</button><button id="b-win">Fanfare</button>
+    <button id="b-day">Day</button><button id="b-night">Night</button><button id="b-candy">Candy</button><button id="b-round">Round +1</button>
+    <button id="b-mute">Mute</button><button id="b-flags" class="hot">56 Flags</button><button id="b-hide">Hide UI</button>
+  </div>
+</div>
+<div id="fx"></div>
+<div class="hud-corner"><button id="c-sfx" aria-label="Sound effects">🔊</button></div>
+
+<script type="module">
+import { initSky, setSkyMood } from '../js/sky.js';
+import { Juice } from '../js/juice.js';
+import { initFx, callout, countdown, banner, confetti, flash, shake, sfx, fireworks } from '../js/fx.js';
+// flags.js (E) is optional here too: without it the flag marbles use the emoji fallback
+let COUNTRIES = null;
+try { ({ COUNTRIES } = await import('../js/flags.js')); } catch (e) { console.warn('flags.js not available yet', e); }
+
+initSky(document.getElementById('sky'));
+initFx(document.getElementById('fx'));
+const params = new URLSearchParams(location.search);
+let mood = params.get('mood') || 'day';
+let round = 0;
+setSkyMood(mood, round);
+
+// ---------- marbles ----------
+const COLORS = ['#ff4f6d', '#ff9a3d', '#ffd23f', '#7ce35b', '#22c7a9', '#3fb4ff', '#5b6bff', '#8a5cff', '#d45cff', '#ff4f9a', '#a0522d', '#ffffff', '#2b2f3a', '#9be7ff'];
+const EMOJIS = ['🚀', '🐸', '🦄', '🍕', '⚽', '🐙', '🌈', '🦖', '🍩', '🐼', '⭐', '🔥', '🐝'];
+const FLAGS = [['🇯🇵', 'Japan', '#ffffff'], ['🇧🇷', 'Brazil', '#20a85a'], ['🇺🇸', 'USA', '#3c5bd6'], ['🇫🇷', 'France', '#3b62d6'], ['🇩🇪', 'Germany', '#ffce00'],
+  ['🇮🇹', 'Italy', '#1fa64a'], ['🇬🇧', 'UK', '#2a4aa8'], ['🇨🇦', 'Canada', '#e8202a'], ['🇲🇽', 'Mexico', '#1b8a4c'], ['🇰🇷', 'Korea', '#ffffff'],
+  ['🇪🇸', 'Spain', '#e8202a'], ['🇦🇷', 'Argentina', '#74b9ff'], ['🇳🇱', 'Netherlands', '#ff7a1a']];
+const infos = [];
+// ?flags: the "56 Countries" Algodoo look (flag fills the ball + long soft trail), plus a few old looks for comparison
+const flagMode = params.has('flags');
+const FALLBACK_CODES = ['JP', 'PH', 'BR', 'US', 'CN', 'SE', 'DE', 'FR', 'IT', 'GB', 'KR', 'IN', 'CA', 'MX', 'AR', 'ES'];
+if (flagMode) {
+  const list = (COUNTRIES || FALLBACK_CODES.map((code) => ({ code, name: code, trail: '#ff4f6d' }))).slice(0, 56);
+  list.forEach((c) => infos.push({ id: infos.length, name: c.name, color: c.trail, label: '', team: null, flag: c.code, trail: c.trail }));
+  COLORS.slice(0, 3).forEach((c, i) => infos.push({ id: infos.length, name: `Color ${i + 1}`, color: c, label: '', team: null }));
+  EMOJIS.slice(0, 3).forEach((e, i) => infos.push({ id: infos.length, name: `Emoji ${i + 1}`, color: COLORS[(i * 3) % COLORS.length], label: e, team: null }));
+  FLAGS.slice(0, 2).forEach(([f, n, c]) => infos.push({ id: infos.length, name: n, color: c, label: f, team: null }));
+  infos.push({ id: infos.length, name: 'Unknown code', color: '#8a5cff', label: '', team: null, flag: 'ZZ', trail: '#8a5cff' });
+} else {
+  COLORS.forEach((c, i) => infos.push({ id: infos.length, name: `Color ${i + 1}`, color: c, label: '', team: null }));
+  EMOJIS.forEach((e, i) => infos.push({ id: infos.length, name: `Emoji ${i + 1}`, color: COLORS[(i * 3) % COLORS.length], label: e, team: null }));
+  FLAGS.forEach(([f, n, c]) => infos.push({ id: infos.length, name: n, color: c, label: f, team: null }));
+}
+
+const canvas = document.getElementById('race');
+const ctx = canvas.getContext('2d');
+const juice = new Juice();
+const R = 14;
+const WORLD_W = +(new URLSearchParams(location.search).get('world') || 600);
+let W = 0, H = 0, dpr = 1, scale = 1, WORLD_H = 800;
+function resize() {
+  dpr = Math.min(2, devicePixelRatio || 1);
+  W = canvas.clientWidth; H = canvas.clientHeight;
+  canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
+  scale = W / WORLD_W;
+  WORLD_H = H / scale;
+}
+resize();
+addEventListener('resize', resize);
+
+const pegs = [];
+for (let row = 0; row < 4; row++) for (let i = 0; i < 5; i++) pegs.push({ x: 70 + i * 115 + (row % 2) * 57, y: 0.3 + row * 0.12, r: 16 });
+
+const M = infos.map((info, i) => ({
+  info, x: 40 + Math.random() * (WORLD_W - 80), y: 40 + Math.random() * 400, vx: (Math.random() - 0.5) * 700, vy: (Math.random() - 0.5) * 400,
+  rot: Math.random() * 6.28, alive: true, alpha: 1, scale: 1, popT: 0, respawn: 0,
+}));
+const HL = flagMode ? 0 : 17; // highlighted marble
+
+function popMarble(m) {
+  if (!m.alive) return;
+  m.alive = false;
+  juice.pop(m.x, m.y, m.info.color);
+  sfx.play('pop');
+  m.respawn = 1.4;
+}
+
+const showcase = params.has('showcase');
+if (showcase) {
+  const cols = flagMode ? 8 : 6;
+  M.forEach((m, i) => { m.x = 50 + (i % cols) * ((WORLD_W - 100) / (cols - 1)); m.y = 60 + Math.floor(i / cols) * (flagMode ? 44 : 52); m.vx = 0; m.vy = 0; });
+}
+function physics(dt) {
+  if (showcase) { for (const m of M) m.rot += dt * 0.8; return; }
+  const g = 900;
+  for (const m of M) {
+    if (!m.alive) {
+      m.respawn -= dt;
+      if (m.respawn <= 0) { m.alive = true; m.x = 40 + Math.random() * (WORLD_W - 80); m.y = 20; m.vx = (Math.random() - 0.5) * 600; m.vy = 0; }
+      continue;
+    }
+    m.vy += g * dt;
+    m.x += m.vx * dt; m.y += m.vy * dt;
+    m.rot += (m.vx / R) * dt;
+    if (m.x < R) { m.x = R; m.vx = Math.abs(m.vx) * 0.9; }
+    if (m.x > WORLD_W - R) { m.x = WORLD_W - R; m.vx = -Math.abs(m.vx) * 0.9; }
+    const floor = WORLD_H - 70 / scale;
+    if (m.y > floor - R) {
+      m.y = floor - R;
+      const s = Math.abs(m.vy);
+      m.vy = -Math.max(s * 0.92, 900 + Math.random() * 500); // keep them lively
+      m.vx += (Math.random() - 0.5) * 300;
+      if (s > 700 && Math.random() < 0.15) juice.impact(m.x, m.y + R, s, m.info.color);
+    }
+    for (const p of pegs) {
+      const py = p.y * WORLD_H;
+      const dx = m.x - p.x, dy = m.y - py, d = Math.hypot(dx, dy), min = R + p.r;
+      if (d < min && d > 0) {
+        const nx = dx / d, ny = dy / d;
+        m.x = p.x + nx * min; m.y = py + ny * min;
+        const vn = m.vx * nx + m.vy * ny;
+        if (vn < 0) {
+          m.vx -= 1.9 * vn * nx; m.vy -= 1.9 * vn * ny;
+          if (-vn > 300) { juice.impact(m.x - nx * R, m.y - ny * R, -vn, m.info.color); p.hit = 0.2; sfx.play('bounce', -vn / 1000); }
+        }
+      }
+    }
+  }
+  // marble-marble
+  for (let i = 0; i < M.length; i++) {
+    const a = M[i]; if (!a.alive) continue;
+    for (let j = i + 1; j < M.length; j++) {
+      const b = M[j]; if (!b.alive) continue;
+      const dx = b.x - a.x, dy = b.y - a.y, d2 = dx * dx + dy * dy;
+      if (d2 < 4 * R * R && d2 > 0) {
+        const d = Math.sqrt(d2), nx = dx / d, ny = dy / d, o = (2 * R - d) / 2;
+        a.x -= nx * o; a.y -= ny * o; b.x += nx * o; b.y += ny * o;
+        const rv = (b.vx - a.vx) * nx + (b.vy - a.vy) * ny;
+        if (rv < 0) { a.vx += rv * nx; a.vy += rv * ny; b.vx -= rv * nx; b.vy -= rv * ny; }
+      }
+    }
+  }
+  for (const p of pegs) if (p.hit > 0) p.hit -= dt;
+}
+
+function render() {
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.setTransform(scale * dpr, 0, 0, scale * dpr, 0, 0);
+  // stand-in pegs + floor (C owns real track art)
+  if (!showcase) for (const p of pegs) {
+    const k = p.hit > 0 ? 1 + p.hit : 1;
+    ctx.fillStyle = '#1d2b53';
+    ctx.beginPath(); ctx.arc(p.x, p.y * WORLD_H, p.r * k + 3, 0, 6.283); ctx.fill();
+    ctx.fillStyle = p.hit > 0 ? '#fff6b0' : '#ffd23f';
+    ctx.beginPath(); ctx.arc(p.x, p.y * WORLD_H, p.r * k, 0, 6.283); ctx.fill();
+  }
+  ctx.fillStyle = 'rgba(29,43,83,0.25)';
+  ctx.fillRect(0, WORLD_H - 70 / scale, WORLD_W, 4);
+  const s = { x: 0, y: 0, r: R, vx: 0, vy: 0, rot: 0, highlighted: false, alpha: 1, scale: 1 };
+  for (const m of M) {
+    if (!m.alive) continue;
+    s.x = m.x; s.y = m.y; s.vx = m.vx; s.vy = m.vy; s.rot = m.rot; s.highlighted = m.info.id === HL;
+    juice.drawMarble(ctx, m.info, s);
+  }
+  juice.drawEffects(ctx);
+}
+
+let last = performance.now(), frames = 0, fpsT = 0;
+const fpsEl = document.getElementById('fps');
+let paused = false;
+function loop(now) {
+  const dt = Math.min(0.033, (now - last) / 1000);
+  last = now;
+  if (!paused) {
+    for (let i = 0; i < 3; i++) physics(dt / 3);
+    juice.update(dt);
+  }
+  render();
+  frames++; fpsT += dt;
+  if (fpsT > 0.5) { fpsEl.textContent = `${Math.round(frames / fpsT)} fps · ${juice.n} particles`; frames = 0; fpsT = 0; }
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+window.__harness = { M, juice, pause: (v) => { paused = v; }, popMarble };
+
+canvas.addEventListener('pointerdown', (e) => {
+  const x = e.clientX / scale, y = e.clientY / scale;
+  let best = null, bd = 1e9;
+  for (const m of M) { if (!m.alive) continue; const d = Math.hypot(m.x - x, m.y - y); if (d < bd) { bd = d; best = m; } }
+  if (best && bd < R * 2.5) popMarble(best);
+  else { juice.impact(x, y, 1, '#ffd23f'); sfx.play('bounce', 1); }
+});
+
+// ---------- buttons ----------
+const names = ['Japan', 'Rocket', 'Red 7', 'Brazil', 'Unicorn', 'Blue 3', 'Pizza', 'Canada', 'Frog', 'Mexico'];
+document.querySelectorAll('[data-c]').forEach((b) => b.addEventListener('click', () => {
+  const n = +b.dataset.c;
+  callout(n, names.slice(0, n).concat(n > names.length ? Array(n - names.length).fill('Marble') : []));
+}));
+const on = (id, fn) => document.getElementById(id).addEventListener('click', fn);
+on('b-count', () => countdown().then(() => console.log('countdown resolved at GO')));
+on('b-banner', () => banner(`ROUND ${round + 1}`, `${M.filter((m) => m.alive).length} marbles left`));
+on('b-conf', () => confetti(2500, 1));
+on('b-rain', () => confetti(8000, 1));
+on('b-fw', () => fireworks(5));
+on('b-flash', () => flash('#fff', 150));
+on('b-shake', () => shake(1.5));
+on('b-pop', () => { M.filter((m) => m.alive).slice(0, 5).forEach((m, i) => setTimeout(() => popMarble(m), i * 180)); });
+on('b-win', () => { sfx.play('win'); confetti(9000, 1); });
+on('b-day', () => setSkyMood(mood = 'day', round));
+on('b-night', () => setSkyMood(mood = 'night', round));
+on('b-candy', () => setSkyMood(mood = 'candy', round));
+on('b-round', () => { round++; setSkyMood(mood, round); banner(`ROUND ${round + 1}`, 'new sky tint'); });
+const mb = document.getElementById('b-mute');
+const syncMute = () => { mb.textContent = sfx.muted ? 'Unmute' : 'Mute'; };
+syncMute();
+mb.addEventListener('click', () => { sfx.setMuted(!sfx.muted); syncMute(); });
+on('b-flags', () => { const u = new URL(location.href); if (flagMode) u.searchParams.delete('flags'); else u.searchParams.set('flags', ''); location.href = u.toString(); });
+const cs = document.getElementById('c-sfx');
+const syncCorner = () => { cs.classList.toggle('off', sfx.muted); cs.textContent = sfx.muted ? '🔇' : '🔊'; };
+syncCorner();
+cs.addEventListener('click', () => { sfx.setMuted(!sfx.muted); syncCorner(); syncMute(); window.__cornerTaps = (window.__cornerTaps || 0) + 1; });
+on('b-hide', () => document.getElementById('panel').classList.add('hidden'));
+document.getElementById('fps').addEventListener('click', () => document.getElementById('panel').classList.toggle('hidden'));
+if (params.has('clean')) document.getElementById('panel').classList.add('hidden');
+</script>
+</body>
+</html>

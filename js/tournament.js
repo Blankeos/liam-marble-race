@@ -1,0 +1,913 @@
+// 🏆 Countries Tournament (owner: E)
+//
+// export startTournament({ app, onExit })  -> runs the whole tournament inside #app with its own screens,
+// then calls onExit(). Returns a handle { exit() }.
+// Extra (dev only): startTournament({ app, onExit, dev: { speed: 4, quick: true, noAuto: true, skipTo: 'semis'|'finale'|'champion' } })
+//
+// Format: 56 countries → 4 heats × 14 (top 5 go through) → 2 semis × 10 (top 4 go through)
+//         → GRAND FINALE with 8: elimination rounds (pit fallers + last place out) until ONE champion.
+// Other modules (tracks, race, fx, sky, game, audio) are loaded with dynamic import and every call is
+// guarded, so a missing piece degrades instead of breaking the tournament.
+
+import { COUNTRIES, paintFlag, flagEmoji } from './flags.js';
+import { minEliminations } from './config.js';
+
+const TAU = Math.PI * 2;
+const HEATS = 4, HEAT_SIZE = 14, HEAT_ADV = 5;
+const SEMIS = 2, SEMI_SIZE = 10, SEMI_ADV = 4;
+const TOTAL = HEATS * HEAT_SIZE; // 56
+const FINALE_SPEED = 'long';    // last place (+ pit fallers) out each round
+// Always in the tournament (Liam knows these); the rest is a random pick.
+const FAVORITES = ['JP', 'PH', 'BR', 'US', 'CN', 'SE', 'DE', 'FR', 'IT', 'GB', 'KR', 'IN', 'CA', 'MX', 'AR', 'ES',
+  'PT', 'NL', 'CH', 'NO', 'AU', 'TR', 'EG', 'ZA', 'GR', 'IE', 'UA', 'JM'];
+
+const ABORT = { abort: true };
+const reduced = () => !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
+const landscape = () => window.innerWidth > window.innerHeight;
+const ord = (n) => n + (n % 10 === 1 && n % 100 !== 11 ? 'st' : n % 10 === 2 && n % 100 !== 12 ? 'nd' : n % 10 === 3 && n % 100 !== 13 ? 'rd' : 'th');
+
+function shuffle(a) {
+  for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); const t = a[i]; a[i] = a[j]; a[j] = t; }
+  return a;
+}
+
+// ------------------------------------------------------------------------------------ DOM helpers
+function h(tag, props, ...kids) {
+  const el = document.createElement(tag);
+  if (props) {
+    for (const k in props) {
+      const v = props[k];
+      if (v == null || v === false) continue;
+      if (k === 'class') el.className = v;
+      else if (k === 'text') el.textContent = v;
+      else if (k === 'style' && typeof v === 'object') { for (const sk in v) el.style.setProperty(sk, v[sk]); }
+      else if (k.startsWith('on') && typeof v === 'function') el.addEventListener(k.slice(2), v);
+      else el.setAttribute(k, v === true ? '' : v);
+    }
+  }
+  for (const kid of kids.flat()) {
+    if (kid == null || kid === false) continue;
+    el.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
+  }
+  return el;
+}
+
+/** A glossy flag marble as a <canvas>. px = drawn pixel size (CSS decides the shown size). */
+function flagBall(code, px = 64, cls = '') {
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const s = Math.max(8, Math.round(px * dpr));
+  const c = document.createElement('canvas');
+  c.width = c.height = s;
+  c.className = 'tny-ball ' + cls;
+  const g = c.getContext('2d');
+  const lw = Math.max(1.5, s * 0.045);
+  const r = s / 2 - lw / 2;
+  g.save();
+  g.beginPath(); g.arc(s / 2, s / 2, r, 0, TAU); g.clip();
+  paintFlag(g, code, 0, 0, s, s);
+  const gr = g.createRadialGradient(s * 0.34, s * 0.28, s * 0.02, s * 0.4, s * 0.36, s * 0.62);
+  gr.addColorStop(0, 'rgba(255,255,255,0.6)');
+  gr.addColorStop(0.28, 'rgba(255,255,255,0.08)');
+  gr.addColorStop(0.75, 'rgba(0,0,0,0)');
+  gr.addColorStop(1, 'rgba(0,0,0,0.25)');
+  g.fillStyle = gr; g.fillRect(0, 0, s, s);
+  g.restore();
+  g.strokeStyle = '#1d2b53'; g.lineWidth = lw;
+  g.beginPath(); g.arc(s / 2, s / 2, r, 0, TAU); g.stroke();
+  return c;
+}
+
+/** Outlined chunky text (layered spans, like the rest of the game). */
+function bigText(text, cls = '') {
+  return h('span', { class: 'tny-ot ' + cls, 'data-t': text }, h('span', { class: 'tny-ot-f' }, text));
+}
+
+// ------------------------------------------------------------------------------------ public
+let current = null;
+
+export function startTournament(ctx = {}) {
+  if (current) current.exit(true);
+  const t = new Tournament(ctx);
+  current = t;
+  t.run();
+  return { exit: () => t.exit() };
+}
+
+class Tournament {
+  constructor(ctx) {
+    this.app = ctx.app || document.getElementById('app') || document.body;
+    this.onExit = typeof ctx.onExit === 'function' ? ctx.onExit : () => {};
+    this.dev = ctx.dev || {};
+    this.speedMult = 1;
+    this.dead = false;
+    this.race = null;
+    this.timers = new Set();
+    this.cleanups = [];
+    this.abortWaiters = new Set();
+    this.pick = null; // marble id the viewer cheers for
+    this.M = {};
+    this.raceNo = 0;
+    this.prevSig = '';
+  }
+
+  // ---------------------------------------------------------------- lifecycle
+  mount() {
+    if (!document.querySelector('link[data-tny-css]')) {
+      const link = document.createElement('link');
+      link.rel = 'stylesheet';
+      link.href = new URL('../css/tournament.css', import.meta.url).href;
+      link.setAttribute('data-tny-css', '');
+      document.head.appendChild(link);
+    }
+    // hide the game's own screens while the tournament runs
+    this.hidden = [];
+    for (const el of this.app.querySelectorAll(':scope > .screen, :scope > .modal')) {
+      this.hidden.push([el, el.style.display]);
+      el.style.display = 'none';
+    }
+    this.root = h('div', { class: 'tny' + (reduced() ? ' tny-reduce' : '') });
+    this.stage = h('div', { class: 'tny-stage' });
+    this.exitBtn = h('button', { class: 'tny-icon tny-exit', 'aria-label': 'Exit tournament', onclick: () => this.askExit() }, '✖');
+    this.root.append(this.stage, this.exitBtn);
+    this.app.appendChild(this.root);
+    const onResize = () => { if (this.board) this.layoutBoard(); };
+    window.addEventListener('resize', onResize);
+    this.cleanups.push(() => window.removeEventListener('resize', onResize));
+  }
+
+  async load() {
+    const imp = (p) => import(p).catch((e) => { console.warn('[tournament] module not available:', p, e && e.message); return null; });
+    const [tracks, race, fx, sky, game, audio] = await Promise.all([
+      imp('./tracks.js'), imp('./race.js'), imp('./fx.js'), imp('./sky.js'), imp('./game.js'), imp('./audio.js'),
+    ]);
+    this.M = { tracks, race, fx, sky, game, audio: audio && (audio.audio || audio.default) };
+    this.check();
+  }
+
+  /** Call a module function safely. */
+  fx(name, ...args) {
+    try {
+      const f = this.M.fx && this.M.fx[name];
+      if (typeof f === 'function') return f(...args);
+    } catch (e) { console.warn('[tournament] fx.' + name, e); }
+    return undefined;
+  }
+  au(name, ...args) {
+    try {
+      const a = this.M.audio;
+      if (a && typeof a[name] === 'function') return a[name](...args);
+    } catch (e) { console.warn('[tournament] audio.' + name, e); }
+    return undefined;
+  }
+  sfx(name) {
+    try { const s = this.M.fx && this.M.fx.sfx; if (s) s.play(name); } catch (e) { /* optional */ }
+  }
+  sky(mood, round) {
+    try { if (this.M.sky && this.M.sky.setSkyMood) this.M.sky.setSkyMood(mood, round); } catch (e) { /* optional */ }
+  }
+
+  exit(silent) {
+    if (this.dead) return;
+    this.dead = true;
+    for (const t of this.timers) clearTimeout(t);
+    this.timers.clear();
+    if (this.boardTimer) clearInterval(this.boardTimer);
+    if (this.race) { try { this.race.destroy(); } catch (e) { /* ignore */ } this.race = null; }
+    for (const f of this.cleanups) { try { f(); } catch (e) { /* ignore */ } }
+    for (const rej of this.abortWaiters) rej(ABORT);
+    this.abortWaiters.clear();
+    if (this.root) this.root.remove();
+    for (const [el, d] of this.hidden || []) el.style.display = d;
+    if (current === this) current = null;
+    if (!silent) {
+      this.au('playMusic', 'menu');
+      try { this.onExit(); } catch (e) { console.error(e); }
+    }
+  }
+
+  askExit() {
+    if (this.dead) return;
+    if (this.modal) return;
+    const close = () => { if (this.modal) { this.modal.remove(); this.modal = null; } };
+    this.modal = h('div', { class: 'tny-modal' },
+      h('div', { class: 'tny-card tny-modal-card tny-in' },
+        h('div', { class: 'tny-h2' }, bigText('Leave the tournament?')),
+        h('div', { class: 'tny-row' },
+          h('button', { class: 'tny-btn tny-lime', onclick: close }, 'Keep racing'),
+          h('button', { class: 'tny-btn tny-pink', onclick: () => { close(); this.exit(); } }, 'Exit'))));
+    this.root.appendChild(this.modal);
+  }
+
+  check() { if (this.dead) throw ABORT; }
+  sleep(ms) {
+    if (this.dev.quick) ms *= 0.3;
+    return new Promise((res, rej) => {
+      if (this.dead) { rej(ABORT); return; }
+      const t = setTimeout(() => { this.timers.delete(t); this.abortWaiters.delete(rej); res(); }, ms);
+      this.timers.add(t);
+      this.abortWaiters.add(rej);
+    });
+  }
+  /** Promise that rejects with ABORT when the tournament is exited. */
+  guard(p) {
+    return new Promise((res, rej) => {
+      if (this.dead) { rej(ABORT); return; }
+      this.abortWaiters.add(rej);
+      Promise.resolve(p).then((v) => { this.abortWaiters.delete(rej); if (this.dead) rej(ABORT); else res(v); },
+        (e) => { this.abortWaiters.delete(rej); rej(e); });
+    });
+  }
+
+  show(el) {
+    this.check();
+    this.board = null;
+    if (this.boardTimer) { clearInterval(this.boardTimer); this.boardTimer = null; }
+    el.classList.add('tny-scr', 'tny-in');
+    this.stage.replaceChildren(el);
+    return el;
+  }
+
+  /** Wait for a tap on btn, or ms (with a filling bar inside bar). */
+  waitNext(btn, ms, bar) {
+    return this.guard(new Promise((res) => {
+      let done = false;
+      const go = () => { if (done) return; done = true; res(); };
+      btn.addEventListener('click', go);
+      const auto = !this.dev.noAuto && ms > 0;
+      if (auto) {
+        const dur = this.dev.quick ? ms * 0.3 : ms;
+        if (bar) {
+          bar.style.transition = 'none'; bar.style.transform = 'scaleX(0)';
+          void bar.offsetWidth;
+          bar.style.transition = `transform ${dur}ms linear`; bar.style.transform = 'scaleX(1)';
+        }
+        const t = setTimeout(() => { this.timers.delete(t); go(); }, dur);
+        this.timers.add(t);
+      } else if (bar) bar.parentElement.style.visibility = 'hidden';
+    }));
+  }
+
+  // ---------------------------------------------------------------- setup
+  setup() {
+    const fav = FAVORITES.map((c) => COUNTRIES.find((x) => x.code === c)).filter(Boolean);
+    const rest = shuffle(COUNTRIES.filter((c) => !FAVORITES.includes(c.code)));
+    const pool = fav.concat(rest).slice(0, TOTAL);
+    shuffle(pool);
+    this.marbles = pool.map((c, i) => ({
+      id: i, name: c.name, color: c.trail, label: flagEmoji(c.code), team: null, flag: c.code, trail: c.trail,
+    }));
+    this.byId = new Map(this.marbles.map((m) => [m.id, m]));
+    const ids = shuffle(this.marbles.map((m) => m.id));
+    this.heats = [];
+    for (let i = 0; i < HEATS; i++) this.heats.push({ ids: ids.slice(i * HEAT_SIZE, (i + 1) * HEAT_SIZE), result: null });
+    this.semis = [];
+    for (let i = 0; i < SEMIS; i++) this.semis.push({ ids: null, result: null });
+    this.final = { ids: null, out: [], rounds: 0, winner: null };
+    this.journey = new Map(); // id -> ['Heat 2: 1st', ...]
+    this.theme = this.pickTheme();
+  }
+
+  pickTheme() {
+    const T = this.M.tracks && this.M.tracks.THEMES;
+    if (!T) return null;
+    return T.algodoo || T.sky || Object.values(T)[0] || null;
+  }
+
+  note(id, text) {
+    if (!this.journey.has(id)) this.journey.set(id, []);
+    this.journey.get(id).push(text);
+  }
+
+  // ---------------------------------------------------------------- flow
+  async run() {
+    try {
+      this.mount();
+      this.show(h('div', { class: 'tny-loading' }, bigText('🏆 Loading…')));
+      await this.load();
+      this.check();
+      this.setup();
+      this.sky((this.theme && this.theme.skyMood) || 'day', 0);
+      this.au('playMusic', 'menu');
+      await this.intro();
+      const skip = this.dev.skipTo || '';
+      const skipping = (stage) => ['semis', 'finale', 'champion'].indexOf(skip) >= ['semis', 'finale', 'champion'].indexOf(stage) && skip !== '';
+
+      for (let i = 0; i < HEATS; i++) {
+        if (skipping('semis')) { this.simulateQualify(this.heats[i], HEAT_ADV, `Heat ${i + 1}`); continue; }
+        await this.bracket({ kind: 'heat', index: i });
+        await this.qualifyRace({ kind: 'heat', index: i, group: this.heats[i], adv: HEAT_ADV });
+      }
+      this.drawSemis();
+      for (let i = 0; i < SEMIS; i++) {
+        if (skipping('finale')) { this.simulateQualify(this.semis[i], SEMI_ADV, `Semi ${i + 1}`); continue; }
+        await this.bracket({ kind: 'semi', index: i });
+        await this.qualifyRace({ kind: 'semi', index: i, group: this.semis[i], adv: SEMI_ADV });
+      }
+      this.final.ids = this.semis.flatMap((s) => s.result.advanced);
+      if (skipping('champion')) this.simulateFinale();
+      else {
+        await this.bracket({ kind: 'final', index: 0 });
+        await this.finaleIntro();
+        await this.finale();
+      }
+      await this.champion();
+    } catch (e) {
+      if (e === ABORT) return;
+      console.error('[tournament]', e);
+      if (!this.dead) this.showError(e);
+    }
+  }
+
+  showError(e) {
+    this.board = null;
+    const el = h('div', { class: 'tny-center' },
+      h('div', { class: 'tny-card' },
+        h('div', { class: 'tny-h2' }, bigText('Oops! The tournament tripped.')),
+        h('p', { class: 'tny-p' }, String((e && e.message) || e)),
+        h('button', { class: 'tny-btn tny-pink', onclick: () => this.exit() }, '🏠 Exit')));
+    el.classList.add('tny-scr', 'tny-in');
+    this.stage.replaceChildren(el);
+  }
+
+  drawSemis() {
+    const q = shuffle(this.heats.flatMap((hh) => hh.result.advanced));
+    for (let i = 0; i < SEMIS; i++) this.semis[i].ids = q.slice(i * SEMI_SIZE, (i + 1) * SEMI_SIZE);
+  }
+
+  simulateQualify(group, adv, label) {
+    const ranking = shuffle(group.ids.slice());
+    group.result = { ranking, advanced: ranking.slice(0, adv), out: ranking.slice(adv), fallen: new Set() };
+    ranking.forEach((id, i) => this.note(id, `${label}: ${ord(i + 1)}`));
+  }
+
+  simulateFinale() {
+    const r = shuffle(this.final.ids.slice());
+    this.final.winner = r[0];
+    this.final.out = r.slice(1).reverse();
+    this.final.rounds = this.final.out.length;
+  }
+
+  // ---------------------------------------------------------------- intro
+  async intro() {
+    const grid = h('div', { class: 'tny-intro-grid' });
+    const pickLbl = h('div', { class: 'tny-pick-lbl' }, '⭐ Tap a flag to cheer for it!');
+    const cells = new Map();
+    for (const m of this.marbles.slice().sort((a, b) => a.name.localeCompare(b.name))) {
+      const cell = h('button', { class: 'tny-flagcell', 'aria-label': m.name },
+        flagBall(m.flag, 72), h('span', { class: 'tny-flagname' }, m.name));
+      cell.addEventListener('click', () => {
+        this.pick = this.pick === m.id ? null : m.id;
+        for (const [id, c] of cells) c.classList.toggle('on', id === this.pick);
+        pickLbl.textContent = this.pick == null ? '⭐ Tap a flag to cheer for it!' : `⭐ You cheer for ${m.name}!`;
+        pickLbl.classList.toggle('on', this.pick != null);
+        this.sfx('click');
+      });
+      cells.set(m.id, cell);
+      grid.append(cell);
+    }
+    const go = h('button', { class: 'tny-btn tny-lime tny-xl tny-go' }, 'START ▶');
+    const el = h('div', { class: 'tny-intro' },
+      h('div', { class: 'tny-intro-head' },
+        h('div', { class: 'tny-trophy' }, '🏆'),
+        h('div', { class: 'tny-title' }, bigText('COUNTRIES'), bigText('TOURNAMENT', 'tny-gold')),
+        h('div', { class: 'tny-tag' }, `${TOTAL} nations · 1 champion`),
+        h('div', { class: 'tny-format' },
+          h('span', { class: 'tny-step' }, `🏁 ${HEATS} Heats`), h('span', { class: 'tny-arrow' }, '➜'),
+          h('span', { class: 'tny-step' }, `⚔️ ${SEMIS} Semis`), h('span', { class: 'tny-arrow' }, '➜'),
+          h('span', { class: 'tny-step tny-step-gold' }, '👑 Grand Finale')),
+        pickLbl),
+      h('div', { class: 'tny-intro-body' }, grid),
+      h('div', { class: 'tny-bottom' }, go));
+    this.show(el);
+    await this.waitNext(go, 0);
+    this.au('unlock');
+    try { this.M.fx && this.M.fx.sfx && this.M.fx.sfx.unlock(); } catch (e) { /* optional */ }
+  }
+
+  // ---------------------------------------------------------------- bracket / progress
+  async bracket(next) {
+    const alive = this.aliveCount(next);
+    const mkFlags = (ids, opts = {}) => {
+      const wrap = h('div', { class: 'tny-bflags' + (opts.cls ? ' ' + opts.cls : ''), style: { '--cols': String(opts.cols || 7) } });
+      for (const id of ids) {
+        const m = this.byId.get(id);
+        const st = opts.status ? opts.status(id) : '';
+        const ball = flagBall(m.flag, 40);
+        const cell = h('span', { class: 'tny-bf ' + st, title: m.name }, ball);
+        if (st === 'adv') cell.append(h('span', { class: 'tny-bf-mark' }, '✓'));
+        if (id === this.pick) cell.classList.add('picked');
+        wrap.append(cell);
+      }
+      return wrap;
+    };
+    const placeholders = (n, cols) => {
+      const wrap = h('div', { class: 'tny-bflags', style: { '--cols': String(cols) } });
+      for (let i = 0; i < n; i++) wrap.append(h('span', { class: 'tny-bf tny-q' }, '?'));
+      return wrap;
+    };
+    const card = (title, body, state) => h('div', { class: 'tny-bcard ' + state },
+      h('div', { class: 'tny-bcard-h' }, title, state === 'next' ? h('span', { class: 'tny-next-tag' }, 'NEXT!') : state === 'done' ? h('span', { class: 'tny-done-tag' }, '✓') : null),
+      body);
+    const qStatus = (g) => (id) => (g.result ? (g.result.advanced.includes(id) ? 'adv' : 'out') : '');
+
+    const heatCards = this.heats.map((g, i) => card(`Heat ${i + 1}`, mkFlags(g.ids, { status: qStatus(g), cols: 7 }),
+      g.result ? 'done' : next.kind === 'heat' && next.index === i ? 'next' : ''));
+    const semiCards = this.semis.map((g, i) => card(`Semi ${i + 1}`, g.ids ? mkFlags(g.ids, { status: qStatus(g), cols: 5 }) : placeholders(SEMI_SIZE, 5),
+      g.result ? 'done' : next.kind === 'semi' && next.index === i ? 'next' : ''));
+    const finalCard = card('👑 Grand Finale', this.final.ids ? mkFlags(this.final.ids, { cols: 4 }) : placeholders(SEMIS * SEMI_ADV, 4),
+      next.kind === 'final' ? 'next' : '');
+    const champCard = h('div', { class: 'tny-bcard tny-champ-card' }, h('div', { class: 'tny-bcard-h' }, 'Champion'), h('div', { class: 'tny-champ-q' }, '🏆'), h('div', { class: 'tny-champ-qm' }, '?'));
+
+    const stepIdx = next.kind === 'heat' ? 0 : next.kind === 'semi' ? 1 : 2;
+    const label = next.kind === 'heat' ? `HEAT ${next.index + 1} of ${HEATS}` : next.kind === 'semi' ? `SEMI-FINAL ${next.index + 1}` : 'GRAND FINALE';
+    const sub = next.kind === 'heat' ? `${HEAT_SIZE} nations · top ${HEAT_ADV} go through`
+      : next.kind === 'semi' ? `${SEMI_SIZE} nations · top ${SEMI_ADV} go through` : `${SEMIS * SEMI_ADV} nations · last place is out every race`;
+    const goTxt = next.kind === 'heat' ? `RACE HEAT ${next.index + 1} ▶` : next.kind === 'semi' ? `RACE SEMI ${next.index + 1} ▶` : 'TO THE FINALE ▶';
+
+    const go = h('button', { class: 'tny-btn tny-lime tny-lg tny-go' }, goTxt);
+    const bar = h('div', { class: 'tny-auto-fill' });
+    const el = h('div', { class: 'tny-bracket' },
+      h('div', { class: 'tny-top' },
+        h('div', { class: 'tny-h1' }, bigText(label, stepIdx === 2 ? 'tny-gold' : '')),
+        h('div', { class: 'tny-row tny-pills' },
+          h('span', { class: 'tny-pill tny-pill-sun' }, sub),
+          h('span', { class: 'tny-pill' }, `🌍 ${alive} nations left`))),
+      h('div', { class: 'tny-bracket-body' },
+        h('div', { class: 'tny-bcol tny-bcol-heats' }, h('div', { class: 'tny-bcol-h' }, '🏁 Heats'), h('div', { class: 'tny-bcards' }, heatCards)),
+        h('div', { class: 'tny-bcol tny-bcol-semis' }, h('div', { class: 'tny-bcol-h' }, '⚔️ Semis'), h('div', { class: 'tny-bcards' }, semiCards)),
+        h('div', { class: 'tny-bcol tny-bcol-final' }, h('div', { class: 'tny-bcol-h' }, '👑 Finale'), h('div', { class: 'tny-bcards' }, finalCard, champCard))),
+      h('div', { class: 'tny-bottom tny-bottom-col' }, h('div', { class: 'tny-auto' }, bar), go));
+    this.show(el);
+    this.au('playMusic', 'menu');
+    await this.waitNext(go, 9000, bar);
+  }
+
+  aliveCount(next) {
+    if (next.kind === 'heat') {
+      return this.heats.reduce((n, g) => n + (g.result ? g.result.advanced.length : g.ids.length), 0);
+    }
+    if (next.kind === 'semi') return this.semis.reduce((n, g) => n + (g.result ? g.result.advanced.length : g.ids.length), 0);
+    return SEMIS * SEMI_ADV;
+  }
+
+  // ---------------------------------------------------------------- race screen
+  buildRaceScreen({ stageLabel, goalLabel, ids, cutoff, mode }) {
+    const canvas = h('canvas', { class: 'tny-canvas' });
+    const rows = h('div', { class: 'tny-rows' });
+    const cutLine = h('div', { class: 'tny-cut' }, h('span', null, mode === 'qualify' ? `⬆ TOP ${cutoff} GO THROUGH` : '⬇ OUT'));
+    rows.append(cutLine);
+    const boardEl = h('div', { class: 'tny-board' },
+      h('div', { class: 'tny-board-h' }, h('span', { class: 'tny-live' }, '● LIVE'), ' ', stageLabel),
+      rows);
+    const fastBtn = h('button', { class: 'tny-icon tny-fast', 'aria-label': 'Fast forward' }, '2×');
+    fastBtn.addEventListener('click', () => {
+      this.speedMult = this.speedMult === 2 ? 1 : 2;
+      fastBtn.classList.toggle('on', this.speedMult === 2);
+      this.applySpeed();
+    });
+    fastBtn.classList.toggle('on', this.speedMult === 2);
+    const right = h('div', { class: 'tny-hud-r' }, fastBtn, ...this.soundButtons());
+    const el = h('div', { class: 'tny-race' },
+      h('div', { class: 'tny-hud' },
+        h('div', { class: 'tny-hud-c' },
+          h('span', { class: 'tny-pill tny-pill-sun' }, stageLabel),
+          h('span', { class: 'tny-pill tny-pill-goal' }, goalLabel)),
+        right),
+      h('div', { class: 'tny-race-body' }, h('div', { class: 'tny-canvas-wrap' }, canvas), boardEl));
+    this.show(el);
+
+    // leaderboard chips
+    const chips = new Map();
+    for (const id of ids) {
+      const m = this.byId.get(id);
+      const chip = h('div', { class: 'tny-chip' + (id === this.pick ? ' picked' : '') },
+        h('span', { class: 'tny-pos' }, '·'),
+        flagBall(m.flag, 48, 'tny-chip-ball'),
+        h('span', { class: 'tny-nm' }, m.name),
+        h('span', { class: 'tny-st' }, ''));
+      chips.set(id, chip);
+      rows.append(chip);
+    }
+    this.board = { el: boardEl, rows, chips, cutLine, ids: ids.slice(), order: ids.slice(), cutoff, mode,
+      finished: [], fallen: [], finishedSet: new Set(), fallenSet: new Set(), lastKey: '' };
+    this.layoutBoard();
+    return { canvas };
+  }
+
+  soundButtons() {
+    const a = this.M.audio;
+    const out = [];
+    if (a && 'musicOn' in a) {
+      const mb = h('button', { class: 'tny-icon', 'aria-label': 'Music on/off' }, '🎵');
+      const sb = h('button', { class: 'tny-icon', 'aria-label': 'Sound effects on/off' }, '🔊');
+      const sync = () => {
+        try {
+          mb.classList.toggle('off', !a.musicOn);
+          sb.classList.toggle('off', !a.sfxOn);
+          sb.textContent = a.sfxOn ? '🔊' : '🔇';
+        } catch (e) { /* ignore */ }
+      };
+      mb.addEventListener('click', () => { this.au('setMusicOn', !a.musicOn); sync(); });
+      sb.addEventListener('click', () => {
+        this.au('setSfxOn', !a.sfxOn);
+        try { this.M.fx.sfx.setMuted(!a.sfxOn); } catch (e) { /* optional */ }
+        sync();
+      });
+      sync();
+      out.push(mb, sb);
+    } else if (this.M.fx && this.M.fx.sfx) {
+      const s = this.M.fx.sfx;
+      const sb = h('button', { class: 'tny-icon', 'aria-label': 'Sound on/off' }, s.muted ? '🔇' : '🔊');
+      sb.addEventListener('click', () => { try { s.setMuted(!s.muted); sb.textContent = s.muted ? '🔇' : '🔊'; } catch (e) { /* ignore */ } });
+      out.push(sb);
+    }
+    return out;
+  }
+
+  applySpeed() {
+    const r = this.race;
+    if (!r) return;
+    try { r.setSpeed(this.speedMult); } catch (e) { /* ignore */ }
+    if (this.dev.speed) r.speed = this.dev.speed * (this.speedMult === 2 ? 2 : 1); // dev: beyond the 2× cap
+  }
+
+  layoutBoard() {
+    const b = this.board;
+    if (!b || !b.rows.isConnected) return;
+    const n = b.order.length;
+    const land = landscape();
+    b.el.classList.toggle('grid', !land);
+    b.el.classList.toggle('list', land);
+    let cw, ch, cols;
+    if (land) {
+      const avail = b.rows.parentElement.clientHeight - b.rows.offsetTop - 6;
+      cols = 1;
+      cw = b.rows.clientWidth;
+      ch = Math.max(16, Math.min(58, Math.floor(avail / n)));
+      b.rows.style.height = ch * n + 'px';
+    } else {
+      cols = n <= 8 ? 4 : n <= 10 ? 5 : 7;
+      cw = b.rows.clientWidth / cols;
+      ch = Math.max(34, Math.min(56, Math.round(window.innerHeight * 0.045)));
+      b.rows.style.height = ch * Math.ceil(n / cols) + 'px';
+    }
+    b.cw = cw; b.ch = ch; b.cols = cols;
+    b.el.classList.toggle('compact', !land && cw < 96);
+    b.el.style.setProperty('--ch', ch + 'px');
+    for (const chip of b.chips.values()) { chip.style.width = cw + 'px'; chip.style.height = ch + 'px'; }
+    b.lastKey = '';
+    this.renderBoard(true);
+  }
+
+  /** Current ranking: finished (in order) → racing (by progress) → fallen (latest fall first). */
+  computeOrder() {
+    const b = this.board, r = this.race;
+    let live = null;
+    if (r && typeof r.standings === 'function') {
+      try { live = r.standings(); } catch (e) { live = null; }
+    }
+    if (!live && r && r.world && r.idx && r.world.y) {
+      // fallback (contract gap): peek at race internals for progress
+      try {
+        const w = r.world;
+        const racing = b.ids.filter((id) => !b.finishedSet.has(id) && !b.fallenSet.has(id));
+        racing.sort((a, c) => w.y[r.idx.get(c)] - w.y[r.idx.get(a)]);
+        live = b.finished.concat(racing);
+      } catch (e) { live = null; }
+    }
+    if (!live) {
+      const racing = b.order.filter((id) => !b.finishedSet.has(id) && !b.fallenSet.has(id));
+      live = b.finished.concat(racing);
+    }
+    const seen = new Set();
+    const out = [];
+    for (const id of b.finished) if (!seen.has(id)) { seen.add(id); out.push(id); }
+    for (const id of live) if (!seen.has(id) && !b.fallenSet.has(id) && b.chips.has(id)) { seen.add(id); out.push(id); }
+    for (const id of b.ids) if (!seen.has(id) && !b.fallenSet.has(id)) { seen.add(id); out.push(id); }
+    for (let i = b.fallen.length - 1; i >= 0; i--) if (!seen.has(b.fallen[i])) { seen.add(b.fallen[i]); out.push(b.fallen[i]); }
+    return out;
+  }
+
+  renderBoard(force) {
+    const b = this.board;
+    if (!b) return;
+    const order = this.computeOrder();
+    const key = order.join(',') + '|' + b.finished.length + '|' + b.fallen.length;
+    if (!force && key === b.lastKey) return;
+    b.lastKey = key;
+    b.order = order;
+    const n = order.length;
+    order.forEach((id, i) => {
+      const chip = b.chips.get(id);
+      const x = (i % b.cols) * b.cw, y = Math.floor(i / b.cols) * b.ch;
+      chip.style.transform = `translate(${x}px, ${y}px)`;
+      chip.firstChild.textContent = String(i + 1);
+      const fell = b.fallenSet.has(id), fin = b.finishedSet.has(id);
+      let zone;
+      if (b.mode === 'qualify') zone = fell ? 'out' : i < b.cutoff ? 'in' : 'out';
+      else zone = fell ? 'out' : i === n - 1 - b.fallen.length ? 'danger' : 'in';
+      chip.classList.toggle('in', zone === 'in');
+      chip.classList.toggle('out', zone === 'out');
+      chip.classList.toggle('danger', zone === 'danger');
+      chip.classList.toggle('fell', fell);
+      chip.classList.toggle('fin', fin);
+      chip.classList.toggle('gold', i === 0 && fin);
+      chip.lastChild.textContent = fell ? '❌' : fin ? (b.mode === 'qualify' ? (i < b.cutoff ? '✅' : '🏁') : '🏁') : '';
+    });
+    // cut line
+    if (b.mode === 'qualify' && b.cols === 1) {
+      b.cutLine.style.display = '';
+      b.cutLine.style.transform = `translateY(${b.cutoff * b.ch}px)`;
+    } else b.cutLine.style.display = 'none';
+  }
+
+  /** Run one race on the race screen. Resolves with { done, race } once the race reports 'done'. */
+  async runRace({ ids, stageLabel, goalLabel, cutoff, mode, bannerText, bannerSub, minElims, round }) {
+    const { canvas } = this.buildRaceScreen({ stageLabel, goalLabel, ids, cutoff, mode });
+    const { tracks, race: RaceMod } = this.M;
+    if (!tracks || !RaceMod || !RaceMod.Race) throw new Error('The race engine is not ready yet (tracks.js / race.js).');
+    this.raceNo++;
+    const theme = this.theme || (tracks.THEMES && tracks.THEMES.sky);
+    this.sky((theme && theme.skyMood) || 'day', this.raceNo);
+    const track = tracks.generateTrack({
+      seed: (Math.random() * 0xffffffff) >>> 0, round: this.raceNo, themeId: theme ? theme.id : 'sky',
+      aliveCount: ids.length, minElims, prevSignature: this.prevSig,
+    });
+    this.prevSig = track.signature || '';
+    const marbles = ids.map((id) => this.byId.get(id));
+    const b = this.board;
+    let resolveDone;
+    const donePromise = new Promise((res) => { resolveDone = res; });
+    const onEvent = (e) => {
+      if (this.dead || !e) return;
+      if (e.type === 'finish') {
+        if (!b.finishedSet.has(e.id)) { b.finishedSet.add(e.id); b.finished.push(e.id); }
+        const chip = b.chips.get(e.id);
+        if (chip) { chip.classList.remove('flash'); void chip.offsetWidth; chip.classList.add('flash'); }
+        if (mode === 'qualify' && b.finished.length === cutoff) this.au('stinger', 'fill');
+        this.renderBoard();
+      } else if (e.type === 'fall') {
+        if (!b.fallenSet.has(e.id)) { b.fallenSet.add(e.id); b.fallen.push(e.id); }
+        if (e.id === this.pick) this.au('stinger', 'womp');
+        this.renderBoard();
+      } else if (e.type === 'done') {
+        resolveDone(e);
+      }
+    };
+    this.race = new RaceMod.Race({
+      canvas, track, theme, marbles,
+      highlight: { marbleId: this.pick != null && ids.includes(this.pick) ? this.pick : null, teams: [] },
+      onEvent,
+    });
+    this.applySpeed();
+    this.boardTimer = setInterval(() => this.renderBoard(), 220);
+    if (bannerText && !this.dev.speed) await this.guard(this.fx('banner', bannerText, bannerSub));
+    this.check();
+    if (this.dev.speed) await this.sleep(300);
+    else await this.guard(this.fx('countdown'));
+    this.check();
+    this.race.start();
+    const done = await this.guard(donePromise);
+    clearInterval(this.boardTimer); this.boardTimer = null;
+    this.renderBoard(true);
+    return done;
+  }
+
+  endRace() {
+    if (this.race) { try { this.race.destroy(); } catch (e) { /* ignore */ } this.race = null; }
+    if (this.boardTimer) { clearInterval(this.boardTimer); this.boardTimer = null; }
+  }
+
+  // ---------------------------------------------------------------- heats + semis
+  async qualifyRace({ kind, index, group, adv }) {
+    const label = kind === 'heat' ? `Heat ${index + 1}` : `Semi ${index + 1}`;
+    const big = kind === 'heat' ? `HEAT ${index + 1}` : `SEMI-FINAL ${index + 1}`;
+    this.au('playMusic', 'race');
+    this.au('setIntensity', kind === 'heat' ? 0.25 + index * 0.08 : 0.6 + index * 0.1);
+    const done = await this.runRace({
+      ids: group.ids, stageLabel: kind === 'heat' ? `HEAT ${index + 1}/${HEATS}` : `SEMI ${index + 1}/${SEMIS}`,
+      goalLabel: `TOP ${adv} GO THROUGH`, cutoff: adv, mode: 'qualify',
+      bannerText: big, bannerSub: `${group.ids.length} nations · top ${adv} go through!`,
+      minElims: 2,
+    });
+    // ranking: finishers → unfinished (by progress) → fallen (fell later = better)
+    const seen = new Set();
+    const ranking = [];
+    const add = (id) => { if (group.ids.includes(id) && !seen.has(id)) { seen.add(id); ranking.push(id); } };
+    (done.order || []).forEach(add);
+    (done.unfinished || []).forEach(add);
+    const fallen = (done.fallen || []).slice();
+    for (let i = fallen.length - 1; i >= 0; i--) add(fallen[i]);
+    group.ids.forEach(add);
+    group.result = { ranking, advanced: ranking.slice(0, adv), out: ranking.slice(adv), fallen: new Set(fallen) };
+    ranking.forEach((id, i) => this.note(id, `${label}: ${ord(i + 1)}`));
+
+    const winner = this.byId.get(ranking[0]);
+    this.fx('confetti', 1800, 0.8);
+    this.au('stinger', 'airhorn');
+    if (!this.dev.speed) await this.guard(this.fx('banner', `${winner.name.toUpperCase()} WINS!`, `${label} · top ${adv} go through`));
+    else await this.sleep(400);
+    this.endRace();
+    await this.qualifyResults({ label, group, adv });
+  }
+
+  async qualifyResults({ label, group, adv }) {
+    const { ranking, advanced, fallen } = group.result;
+    const list = h('div', { class: 'tny-results' + (ranking.length > 10 ? ' many' : '') });
+    ranking.forEach((id, i) => {
+      const m = this.byId.get(id);
+      const isIn = i < adv;
+      const row = h('div', { class: 'tny-res ' + (isIn ? 'in' : 'out') + (id === this.pick ? ' picked' : ''), style: { 'animation-delay': `${i * 45}ms` } },
+        h('span', { class: 'tny-pos' + (i < 3 ? ' p' + (i + 1) : '') }, String(i + 1)),
+        flagBall(m.flag, 56, 'tny-res-ball'),
+        h('span', { class: 'tny-nm' }, m.name),
+        h('span', { class: 'tny-tag2 ' + (isIn ? 'in' : 'out') }, isIn ? '✅ THROUGH' : fallen.has(id) ? '🕳️ FELL · OUT' : '❌ OUT'));
+      list.append(row);
+      if (i === adv - 1) list.append(h('div', { class: 'tny-divider' }, h('span', null, '✂️ cut line')));
+    });
+    const go = h('button', { class: 'tny-btn tny-lime tny-lg tny-go' }, 'NEXT ▶');
+    const bar = h('div', { class: 'tny-auto-fill' });
+    const pickedIn = this.pick != null && group.ids.includes(this.pick) ? advanced.includes(this.pick) : null;
+    const el = h('div', { class: 'tny-resscr' },
+      h('div', { class: 'tny-top' },
+        h('div', { class: 'tny-h1' }, bigText(`${label.toUpperCase()} RESULTS`)),
+        h('div', { class: 'tny-row tny-pills' },
+          h('span', { class: 'tny-pill tny-pill-lime' }, `✅ ${adv} go through`),
+          h('span', { class: 'tny-pill tny-pill-pink' }, `❌ ${ranking.length - adv} out`),
+          pickedIn === null ? null : h('span', { class: 'tny-pill tny-pill-sun' }, pickedIn ? `⭐ ${this.byId.get(this.pick).name} made it!` : `⭐ ${this.byId.get(this.pick).name} is out…`))),
+      h('div', { class: 'tny-panel' }, list),
+      h('div', { class: 'tny-bottom tny-bottom-col' }, h('div', { class: 'tny-auto' }, bar), go));
+    this.show(el);
+    if (pickedIn === false) this.au('stinger', 'womp');
+    await this.waitNext(go, 8000, bar);
+  }
+
+  // ---------------------------------------------------------------- grand finale
+  async finaleIntro() {
+    const grid = h('div', { class: 'tny-finalists' });
+    this.final.ids.forEach((id, i) => {
+      const m = this.byId.get(id);
+      grid.append(h('div', { class: 'tny-finalist' + (id === this.pick ? ' picked' : ''), style: { 'animation-delay': `${i * 90}ms` } },
+        flagBall(m.flag, 140, 'tny-fin-ball'), h('span', { class: 'tny-nm' }, m.name)));
+    });
+    const go = h('button', { class: 'tny-btn tny-sun tny-xl tny-go' }, "LET'S GO! ▶");
+    const bar = h('div', { class: 'tny-auto-fill' });
+    const el = h('div', { class: 'tny-finintro' },
+      h('div', { class: 'tny-top' },
+        h('div', { class: 'tny-crown' }, '👑'),
+        h('div', { class: 'tny-h1 tny-huge' }, bigText('GRAND FINALE', 'tny-gold')),
+        h('div', { class: 'tny-row tny-pills' }, h('span', { class: 'tny-pill tny-pill-sun' }, `${this.final.ids.length} nations · last place is OUT every race · until ONE is left!`))),
+      h('div', { class: 'tny-panel tny-panel-clear' }, grid),
+      h('div', { class: 'tny-bottom tny-bottom-col' }, h('div', { class: 'tny-auto' }, bar), go));
+    this.show(el);
+    this.au('playMusic', 'finale');
+    this.au('stinger', 'riser');
+    this.fx('confetti', 1500, 0.6);
+    await this.waitNext(go, 9000, bar);
+  }
+
+  resolve(state, done) {
+    const G = this.M.game;
+    if (G && typeof G.resolveRound === 'function') return G.resolveRound(state, done);
+    // fallback: same rules as game.js
+    const alive = new Set(state.alive), seen = new Set();
+    const take = (a) => (a || []).filter((id) => alive.has(id) && !seen.has(id) && seen.add(id));
+    let fallen = take(done.fallen);
+    const ranking = take(done.order).concat(take(done.unfinished), state.alive.filter((id) => !seen.has(id)));
+    const min = minEliminations(state.alive.length, state.cfg.speed);
+    const last = [];
+    let back = ranking.length - 1;
+    if (state.alive.length > 1) {
+      if (back >= 0) last.push(ranking[back--]);
+      while (fallen.length + last.length < min && back >= 0) last.push(ranking[back--]);
+      if (fallen.length + last.length >= state.alive.length) { if (ranking.length) last.pop(); else fallen.pop(); }
+    } else fallen = [];
+    const eliminated = fallen.concat(last);
+    const out = new Set(eliminated);
+    state.alive = state.alive.filter((id) => !out.has(id));
+    state.round++;
+    return { eliminated, fallen, last, survivors: state.alive.slice(), winnerId: state.alive.length === 1 ? state.alive[0] : null };
+  }
+
+  async finale() {
+    const cfg = { mode: 'solo', speed: FINALE_SPEED, theme: this.theme ? this.theme.id : 'sky', look: 'flags' };
+    const finalists = this.final.ids.map((id) => this.byId.get(id));
+    const G = this.M.game;
+    const state = G && G.newGame ? G.newGame(cfg, finalists, []) : { cfg, marbles: finalists, players: [], alive: this.final.ids.slice(), round: 0, history: [] };
+    while (state.alive.length > 1) {
+      const round = state.round + 1;
+      const n = state.alive.length;
+      const min = minEliminations(n, FINALE_SPEED);
+      this.au('playMusic', n <= 3 ? 'finale' : 'race');
+      this.au('setIntensity', Math.min(1, 0.55 + (8 - n) * 0.07));
+      const done = await this.runRace({
+        ids: state.alive.slice(), stageLabel: `FINALE · ROUND ${round}`,
+        goalLabel: n === 2 ? '🏆 WINNER TAKES ALL' : 'LAST PLACE IS OUT', cutoff: n - 1, mode: 'elim',
+        bannerText: n === 2 ? 'THE FINAL RACE!' : `FINALE ROUND ${round}`, bannerSub: n === 2 ? 'winner takes the trophy!' : `${n} nations left`,
+        minElims: min, round,
+      });
+      const res = this.resolve(state, done);
+      this.final.rounds = round;
+      this.final.out.push(...res.eliminated);
+      res.eliminated.forEach((id) => this.note(id, `Grand Finale: out in round ${round}`));
+      const names = res.eliminated.map((id) => this.byId.get(id).name);
+      const count = res.eliminated.length;
+      if (count) {
+        this.au('callout', count);
+        if (this.pick != null && res.eliminated.includes(this.pick)) this.au('stinger', 'womp');
+        const pops = this.race && this.race.eliminate ? this.race.eliminate(res.eliminated) : Promise.resolve();
+        await this.guard(Promise.all([pops, this.fx('callout', count, names)]));
+      }
+      if (res.winnerId != null) {
+        this.final.winner = res.winnerId;
+        this.note(res.winnerId, 'Grand Finale: CHAMPION!');
+        await this.sleep(500);
+        this.endRace();
+        return;
+      }
+      await this.sleep(300);
+      this.endRace();
+      await this.finaleRound({ round, res, state });
+    }
+    if (this.final.winner == null) this.final.winner = state.alive[0];
+  }
+
+  async finaleRound({ round, res, state }) {
+    const outRow = h('div', { class: 'tny-outrow' });
+    res.eliminated.forEach((id, i) => {
+      const m = this.byId.get(id);
+      outRow.append(h('div', { class: 'tny-outcell', style: { 'animation-delay': `${i * 120}ms` } },
+        h('div', { class: 'tny-outball' }, flagBall(m.flag, 120, 'tny-fin-ball'), h('span', { class: 'tny-x' }, '✖')),
+        h('span', { class: 'tny-nm' }, m.name),
+        h('span', { class: 'tny-tag2 out' }, res.fallen.includes(id) ? '🕳️ FELL' : '🐢 LAST')));
+    });
+    const left = h('div', { class: 'tny-finalists small' });
+    state.alive.forEach((id, i) => {
+      const m = this.byId.get(id);
+      left.append(h('div', { class: 'tny-finalist' + (id === this.pick ? ' picked' : ''), style: { 'animation-delay': `${200 + i * 70}ms` } },
+        flagBall(m.flag, 100, 'tny-fin-ball'), h('span', { class: 'tny-nm' }, m.name)));
+    });
+    const n = state.alive.length;
+    const go = h('button', { class: 'tny-btn tny-lime tny-lg tny-go' }, n === 2 ? 'FINAL RACE ▶' : 'NEXT RACE ▶');
+    const bar = h('div', { class: 'tny-auto-fill' });
+    const el = h('div', { class: 'tny-finround' },
+      h('div', { class: 'tny-top' },
+        h('div', { class: 'tny-h1' }, bigText(`FINALE · ROUND ${round}`)),
+        h('div', { class: 'tny-row tny-pills' }, h('span', { class: 'tny-pill tny-pill-sun' }, n === 2 ? '⚡ Only 2 left: the next race decides the CHAMPION!' : `${n} nations still in`))),
+      h('div', { class: 'tny-panel tny-panel-clear' },
+        h('div', { class: 'tny-sec-h out' }, res.eliminated.length > 1 ? `OUT (${res.eliminated.length})` : 'OUT'), outRow,
+        h('div', { class: 'tny-sec-h' }, 'STILL IN'), left),
+      h('div', { class: 'tny-bottom tny-bottom-col' }, h('div', { class: 'tny-auto' }, bar), go));
+    this.show(el);
+    await this.waitNext(go, 5500, bar);
+  }
+
+  // ---------------------------------------------------------------- champion
+  async champion() {
+    const champ = this.byId.get(this.final.winner);
+    const second = this.final.out.length ? this.byId.get(this.final.out[this.final.out.length - 1]) : null;
+    const third = this.final.out.length > 1 ? this.byId.get(this.final.out[this.final.out.length - 2]) : null;
+
+    // drumroll
+    const roll = h('div', { class: 'tny-drumroll' }, bigText('AND THE CHAMPION IS…', 'tny-gold'));
+    this.show(roll);
+    this.au('playMusic', null);
+    this.au('stinger', 'riser');
+    await this.sleep(this.dev.speed ? 500 : 1700);
+
+    const journey = (this.journey.get(champ.id) || []).map((t) => h('span', { class: 'tny-jstep' }, t));
+    const podium = h('div', { class: 'tny-podium' },
+      second ? h('div', { class: 'tny-pod p2' }, flagBall(second.flag, 90, 'tny-pod-ball'), h('span', { class: 'tny-nm' }, second.name), h('span', { class: 'tny-medal' }, '🥈 2nd')) : null,
+      third ? h('div', { class: 'tny-pod p3' }, flagBall(third.flag, 90, 'tny-pod-ball'), h('span', { class: 'tny-nm' }, third.name), h('span', { class: 'tny-medal' }, '🥉 3rd')) : null);
+    const again = h('button', { class: 'tny-btn tny-lime tny-lg' }, '🔁 New tournament');
+    const home = h('button', { class: 'tny-btn tny-white tny-md' }, '🏠 Exit');
+    const isPick = this.pick === champ.id;
+    const el = h('div', { class: 'tny-champ' },
+      h('div', { class: 'tny-rays', 'aria-hidden': 'true' }),
+      h('div', { class: 'tny-champ-wrap' },
+        h('div', { class: 'tny-kicker' }, '🏆 TOURNAMENT CHAMPION 🏆'),
+        h('div', { class: 'tny-champ-ball' }, flagBall(champ.flag, 360, 'tny-big-ball'), h('span', { class: 'tny-champ-crown' }, '👑')),
+        h('div', { class: 'tny-champ-name' }, bigText(champ.name.toUpperCase(), 'tny-gold')),
+        h('div', { class: 'tny-pill tny-pill-sun tny-champ-sub' }, isPick ? `⭐ YOUR COUNTRY WON! Beat ${TOTAL - 1} nations!` : `Beat ${TOTAL - 1} nations!`),
+        h('div', { class: 'tny-journey' }, journey),
+        podium),
+      h('div', { class: 'tny-bottom' }, home, again));
+    this.show(el);
+    this.fx('flash', '#ffffff', 220);
+    this.fx('shake', 1.2);
+    this.fx('confetti', 6000, 1.6);
+    this.fx('fireworks', 6);
+    if (this.M.audio && this.M.audio.fanfare) this.au('fanfare'); else this.sfx('win');
+    const t = setTimeout(() => { this.timers.delete(t); this.fx('confetti', 4000, 1); this.fx('fireworks', 4); }, 3500);
+    this.timers.add(t);
+    const choice = await this.guard(new Promise((res) => {
+      again.addEventListener('click', () => res('again'));
+      home.addEventListener('click', () => res('home'));
+    }));
+    if (choice === 'again') {
+      const ctx = { app: this.app, onExit: this.onExit, dev: this.dev };
+      this.exit(true);
+      startTournament(ctx);
+    } else this.exit();
+  }
+}

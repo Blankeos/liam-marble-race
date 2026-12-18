@@ -1,0 +1,221 @@
+# Sky Marble Race — build contract
+
+A 2D marble elimination race for a kid (Liam), played in Safari on an **iPad** (also iPhone). It must be **FLASHY** and **smooth** (60fps on an iPad with 40 marbles).
+Static site: plain ES modules, **no build step, no npm, no CDN, no external fonts or assets** (it must work offline as a PWA). Every file listed below has ONE owner. Only edit your own files. If you need something from another module, code against this contract, and if the contract is missing something, add a small, clearly marked fallback inside YOUR file and mention it in your final report.
+
+Serve locally with `python3 -m http.server <port>` from the project root (`~/Desktop/Projects/liam-marble-race`). Ports: integrator 5170, A 5171, B 5172, C 5173, D 5174.
+
+## Game rules (from Liam — follow exactly)
+- Sky background on EVERY screen.
+- Start screen: animated title, **Play** (instant start with `DEFAULT_CONFIG`) and **Make your own** (setup).
+- Setup: mode **Solo** / **Teams** (2 or 3 teams), solo marble count, marble look (🎨 colors / 😀 emojis / 🌍 country flags), **where to play** (theme: Sky / Space / Candy), **Game speed** (Short / Normal / Long).
+  - Teams: 2 teams → 40 marbles (20 each), 3 teams → 39 marbles (13 each).
+  - There is NO elimination cap and NO "most marbles wins". The game **always ends with exactly ONE winning marble**.
+- Get ready: optional. Solo: tap a marble to cheer for. Teams: local head-to-head, up to **3 players** each claim a different team (tap "Player 1/2/3", then tap a team; optional name entry, default "Player 1" etc.; big badge on each claimed team). A big **Play** button always skips straight to the race.
+- Each round is a race down a vertical obstacle course. A NEW layout every round (never the same as the previous round).
+  - Marbles that fall into a **pit** (gap in the course) are eliminated.
+  - The marble that finishes **LAST** is eliminated.
+  - If fallen + last is fewer than `minEliminations(alive, speed)`, more marbles are taken from the back of the finishing order until the minimum is met.
+  - Never eliminate everyone: at least one survives (if all fell, the one that fell last survives).
+  - Callout by count of eliminated marbles: 1 "ELIMINATED!", 2 "DOUBLE ELIMINATION!", 3 "TRIPLE ELIMINATION!", 4 "QUADRUPLE ELIMINATION!", 5 "QUINTUPLE ELIMINATION!", 6+ "MEGA ELIMINATION! ×N". The bigger the number, the bigger the show.
+- Between rounds: who got eliminated + standings (marbles left; per team in teams mode, with player names next to claimed teams).
+- End: last marble standing wins. Winner screen shows that ONE marble big; in teams mode, its team underneath, and if a player claimed it: "LIAM'S TEAM WINS!". Spotlight rays, trophy, confetti rain, fanfare. Play again / Exit.
+- Exit button always visible during a race. 2× fast-forward button and a mute toggle too.
+
+## Files and owners
+| File | Owner | What |
+|---|---|---|
+| `js/config.js` | integrator | defaults, enums, `minEliminations`, constants (already written — read it) |
+| `index.html`, `css/style.css`, `js/main.js`, `js/ui.js` | **B (screens)** | DOM, screens, flow, HUD, round results, winner screen |
+| `js/physics.js`, `js/race.js`, `js/game.js` | **A (race)** | 2D physics, race sim + canvas render + camera, pure round rules |
+| `js/tracks.js`, `js/looks.js` | **C (tracks)** | track generation, track drawing, themes, marble identities |
+| `js/fx.js`, `js/sky.js`, `js/juice.js` | **D (juice)** | overlay callouts/confetti/shake/flash, sound, sky, marble rendering + particles |
+| `manifest.webmanifest`, `sw.js`, `icons/*` | integrator | PWA |
+| `dev/<owner>-*.html` | each owner | standalone harness page(s) to try your piece in isolation |
+
+## DOM (B builds it; others rely on these ids)
+```
+<canvas id="sky">        fixed, full screen, z-index 0   — sky.js draws here
+<div id="app">           z-index 1, holds .screen sections (#screen-start, #screen-setup, #screen-ready, #screen-race, #screen-round, #screen-winner)
+  #screen-race contains <canvas id="race"> filling the screen (transparent background so the sky shows) + HUD
+<div id="fx">            fixed, full screen, z-index 10, pointer-events:none — fx.js draws overlays here
+```
+Use `100dvh`, `env(safe-area-inset-*)`, `touch-action: manipulation`, no hover-only UI. Works in portrait and landscape.
+
+## Shared data types
+```js
+// MarbleInfo — identity of a marble (looks.js makes these)
+{ id: number /*0..n-1*/, name: string /*"Japan", "Rocket", "Red 7"*/, color: '#rrggbb', label: string /*'' for plain colors, else ONE emoji or flag emoji*/, team: number|null }
+
+// TeamInfo
+{ index: number, name: string /*"Red Team"*/, color: '#rrggbb', label: string /*emoji/flag or ''*/ }
+
+// Player (teams mode, from Get ready)
+{ slot: 1|2|3, name: string, team: number }
+
+// Highlight — who the viewer cares about
+{ marbleId: number|null, teams: number[] /* claimed team indices */ }
+```
+
+## js/looks.js (C)
+```js
+export function makeMarbles(cfg): MarbleInfo[]   // length = marbleCountFor(cfg)
+export function teamInfo(cfg): TeamInfo[]        // [] in solo
+```
+Teams: each team has ONE strong color; every marble of a team shares the team color and the team label (team flag / team emoji / '' for colors), named e.g. "Red 7". Solo: every marble unique (distinct colors; distinct emojis; distinct country flags with country names). Colors must look good glossy and be distinguishable.
+
+## js/tracks.js (C)
+```js
+export const THEMES: { sky: Theme, space: Theme, candy: Theme }
+// Theme: { id, name, emoji, wall, wallEdge, peg, bumper, spinner, pit, finish, accent, skyMood /*'day'|'night'|'candy' for sky.js*/ }
+
+export function generateTrack({ seed, round, themeId, aliveCount, minElims, prevSignature }): Track
+export function drawTrack(ctx, track, theme, t)   // world coordinates (caller already applied camera transform); t = sim time (s)
+```
+```js
+Track = {
+  width: 1000, height: number,                 // world units, y grows DOWN
+  spawn: { x0, x1, y0, y1 },                    // rectangle where marbles start (above all obstacles)
+  finishY: number,                              // marble is finished when its center y > finishY
+  basin: { x0, x1, y0, y1 },                    // collection area under the finish line (walls included in segments) where finished marbles pile up
+  segments: [{ x1, y1, x2, y2, kind: 'wall'|'ramp'|'funnel' }],  // static capsules, half-thickness SEG_RADIUS
+  pegs:     [{ x, y, r, kind: 'peg'|'bumper', hitT: -1 }],        // static circles; bumpers kick harder; physics sets hitT = sim time on hit (for flash/squash)
+  spinners: [{ x, y, len, speed /*rad/s*/, angle0 }],              // bar through its center; angle(t) = angle0 + speed*t; half-thickness SPINNER_RADIUS
+  pits:     [{ x, y, w, h }],                   // rects; a marble whose CENTER enters a pit is eliminated (falls out)
+  signature: string,                            // layout fingerprint, must differ from prevSignature
+}
+```
+- Course is a tall vertical side view, walls on both sides, roughly 3000–5000 units tall, a race lasting ~15–30 s at 1×.
+- Mix obstacle "sections" randomly (peg fields, zig-zag ramps, funnels, spinner rows, bumper clusters, split paths with pits beside them, …). Seeded random so a seed reproduces the layout.
+- Pits must be avoidable but hungry: tune so pits eat roughly `minElims - 1` marbles on average (more pits when there are many marbles, few or none when 2–3 are left). A track must NEVER trap marbles forever (no flat ledges/cups marbles can rest in); everything slopes.
+- The final 2 marbles still need a real race.
+- `drawTrack`: bright, chunky obstacles with dark outlines, glossy highlights, spinners visibly spinning, bumpers that flash and squash briefly when `t - hitT < 0.25`, pits drawn as holes into the clouds below, checkered finish line. Cache static parts (e.g. pre-render static geometry to offscreen canvases in chunks) so it stays fast.
+
+## js/physics.js, js/race.js, js/game.js (A)
+```js
+// race.js
+export class Race {
+  constructor({ canvas, track, theme, marbles /*MarbleInfo[] alive this round*/, highlight /*Highlight*/, onEvent })
+  // Renders the starting scene immediately (marbles in spawn) so a countdown can play over it.
+  start()                 // begin simulation
+  setSpeed(mult)          // 1 or 2
+  eliminate(ids): Promise // after 'done': camera goes to those marbles, they POP (juice.pop) one by one; resolves when finished
+  destroy()               // stop loop, remove listeners
+}
+// onEvent(e):
+//   { type: 'finish', id, place }      place is 1-based
+//   { type: 'fall', id }                fell into a pit (race plays pop/fall effect + sfx)
+//   { type: 'done', order: [ids by finish], fallen: [ids in fall order], unfinished: [ids, most progress first] }
+```
+- Hand-rolled 2D physics in `physics.js`: circles vs circles, capsules (segments), static circles, rotating spinner bars (with surface velocity), gravity, restitution, friction/rolling, fixed timestep with substeps, spatial hash for 40 marbles. Marbles must never tunnel through walls. Detect stuck marbles (nudge them) and end the race after a timeout (~60 s sim time) using progress for the ranking.
+- Camera: fits the course width to the screen (in landscape, show a centered column with a bit of zoom), smoothly follows the pack, biases toward the highlighted marble/teams, slight zoom on dramatic moments (photo finish, last-place battle), and **slow-motion** for the final stretch when only 2 marbles are racing.
+- Uses `juice.js` to draw marbles, trails, particles; calls `juice.impact` on hard hits, `juice.pop` on falls; `sfx.play('bounce'|'fall'|'finish')` throttled.
+- Highlighted marble/teams get a glow (juice handles the drawing; race passes `highlighted: true`).
+```js
+// game.js — pure, no DOM
+export function newGame(cfg, marbles /*MarbleInfo[]*/, players /*Player[]*/): GameState
+// GameState = { cfg, marbles, players, alive: number[] /*ids*/, round: number /*0 before the first*/, history: [{ round, eliminated: number[] }] }
+export function resolveRound(state, doneEvent): { eliminated: number[], fallen: number[], last: number[], survivors: number[], winnerId: number|null }
+// mutates state (alive, round, history). Rules exactly as in "Game rules" above.
+export function teamCounts(state): number[]   // alive marbles per team
+```
+
+## js/juice.js, js/fx.js, js/sky.js (D)
+```js
+// juice.js — world-space visuals the race draws with
+export class Juice {
+  drawMarble(ctx, info /*MarbleInfo*/, s /*{ x, y, r, vx, vy, rot, highlighted, alpha=1, scale=1 }*/)
+  // glossy sphere: base color, specular highlight, soft shadow, rim; label (emoji/flag) drawn ON the sphere rotating with rot;
+  // speed streak/trail when fast; pulsing glow when highlighted. Cache sprites per marble id+radius.
+  impact(x, y, strength, color)   // sparks
+  pop(x, y, color)                // elimination burst: flash + particles + ring
+  update(dt)
+  drawEffects(ctx)                // particles/flashes in world space (call after marbles)
+  clear()
+}
+// fx.js — screen-space overlays in #fx, and sound
+export function initFx(el)                       // el = #fx
+export function callout(count, names /*string[]*/): Promise    // slam-in outlined text + flash + shake + confetti, escalating by count
+export function countdown(): Promise              // 3, 2, 1, GO!
+export function banner(text, sub): Promise        // e.g. "ROUND 3" / "12 marbles left"
+export function confetti(ms = 2500, intensity = 1)
+export function flash(color = '#fff', ms = 150)
+export function shake(strength = 1)               // shakes #app
+export const sfx = { unlock(), play(name), muted /*bool*/, setMuted(bool) }
+// names: 'click','bounce','finish','fall','pop','eliminate','multi','countdown','go','win'. Synthesized with WebAudio (no files). Mute persists in localStorage.
+// sky.js
+export function initSky(canvas)
+export function setSkyMood(mood /*'day'|'night'|'candy'*/, round /*number: shifts the gradient slightly each round*/)
+```
+`prefers-reduced-motion: reduce` → no shake, softer/fewer flashes, less confetti. Everything else still works.
+
+## Look and feel (everyone)
+- FLASHY, joyful, kid-friendly. Chunky game-style UI: big rounded buttons with thick bottom "3D" edge and a press-down animation, bold outlined text, bright saturated colors, smooth screen transitions.
+- Font stack: `ui-rounded, "SF Pro Rounded", "Arial Rounded MT Bold", system-ui, sans-serif`, weight 800–900.
+- Palette: sky blues `#4fc3ff`→`#bfe9ff`, sun yellow `#ffd23f`, hot pink `#ff4f9a`, lime `#7ce35b`, purple `#8a5cff`, outline/ink `#1d2b53`, white.
+- Performance: cap devicePixelRatio at 2, reuse objects, no per-frame allocations in hot loops, cache sprites. Must stay smooth with 40 marbles on an iPad.
+
+## 🏆 Countries Tournament (added later — everyone read)
+Liam's favorite video is "56 Countries Marbles Tournament" (Algodoo, by Honey's Marble): https://www.youtube.com/watch?v=_OIcZ_xRnqc. In that look, **the flag fills the WHOLE marble** (not an emoji on a colored ball). Each marble leaves a long, thick, soft motion trail in its flag's main color. Shapes are clean, flat, physics-sandbox style: solid gray blocks, a bright green wall, a red line. The background is black there, but ours stays SKY.
+- Start screen (B): a third big button **"🏆 Countries Tournament"** that calls `startTournament(ctx)` from `js/tournament.js`, plus a small link **"▶︎ Liam's favorite video"** → `<a href="https://www.youtube.com/watch?v=_OIcZ_xRnqc" target="_blank" rel="noopener">` (just a link, no embed).
+- **E (tournament)** owns `js/flags.js`, `js/tournament.js`, `css/tournament.css`, and `dev/E-*.html`.
+```js
+// flags.js
+export const COUNTRIES: [{ code /*'JP'*/, name /*'Japan'*/, trail /*'#rrggbb' main flag color*/ }]  // ≥ 56
+export function paintFlag(ctx, code, x, y, w, h)   // draw the flag (canvas shapes, no images/emoji) into a rect; caller clips to a circle
+// tournament.js
+export function startTournament(ctx /*{ app: #app element, onExit(): void }*/)   // runs the whole tournament with its own screens inside #app, then calls onExit
+```
+- `MarbleInfo` gets optional fields: `flag?: string` (country code) and `trail?: '#rrggbb'`. When `flag` is set, **Juice.drawMarble fills the sphere with `paintFlag` clipped to the circle** (plus a light gloss), and trails use `trail` (long, thick, soft, Algodoo-style). looks.js should also set `flag`/`trail` for the 🌍 Countries look in normal games, using `COUNTRIES` from flags.js.
+- Tracks (C): add a theme `algodoo` ("Classic", emoji 🧪): flat solid shapes, gray blocks, bright green and red accents, thin dark outlines, no gloss; still drawn over the sky.
+- Race (A): add `standings(): number[]` (ids: finished ones in finish order, then unfinished by progress), cheap enough to call a few times per second, so the tournament can show a live big leaderboard.
+- Format (E decides details): 56 country marbles. If 56 in one race isn't smooth on an iPad, use heats, e.g. 4 heats × 14 → top 5 advance → 2 semis × 10 → top 4 advance → **GRAND FINALE** with 8 marbles, played as elimination rounds (same rules and callouts as the main game) until ONE champion country. Show a simple bracket/progress screen between stages, a big live leaderboard during races, and a dramatic champion screen.
+
+## 🎵 Music + announcer SFX (added later)
+**F (audio)** owns `js/audio.js` and `dev/F-*.html`. ORIGINAL music generated in code with Web Audio (a tiny step sequencer: synth lead, bass, drums from oscillators + noise). No audio files, no copying any real track. Works offline.
+```js
+export const audio = {
+  unlock(),                               // create/resume the shared AudioContext; call on the first Play tap (iOS)
+  ctx,                                    // getter: the shared AudioContext (fx.js sfx should use it too)
+  playMusic(name /*'menu'|'race'|'finale'|null*/),   // crossfades; null = stop
+  setIntensity(x /*0..1*/),               // race theme speeds up/gets busier as fewer marbles are left
+  fanfare(),                              // victory fanfare (ducks music)
+  stinger(name /*'womp'|'airhorn'|'bassdrop'|'riser'|'fill'*/),
+  callout(count),                         // announcer layer for an elimination callout: 1 = punchy hit, 2+ = air horn, 3+ = riser + drum fill, 5+ = air horn + BASS DROP
+  musicOn, sfxOn,                         // getters
+  setMusicOn(bool), setSfxOn(bool),       // persisted in localStorage ('mr.music', 'mr.sfx')
+  onChange(fn),                           // notify toggles changed
+};
+```
+- Menu theme (bouncy, catchy loop), Race theme (fast eurobeat/chiptune-EDM, tempo rises with intensity, a fill/riser on multi-eliminations), Finale theme (dramatic, epic: last 2–3 marbles and the tournament FINALE), Victory fanfare, a silly "womp womp" when a PLAYER's marble/team gets eliminated.
+- The HUD shows two toggles, 🎵 Music and 🔊 SFX (replacing the single mute). `fx.sfx` respects `audio.sfxOn`.
+
+## 🎛️ Sound controls + pause (added later)
+- A small corner control that is ALWAYS visible on EVERY screen (menus, race, tournament screens, winner): 🎵 Music on/off and 🔊 SFX on/off (`audio.setMusicOn/setSfxOn`). During a race it also shows ⏸ Pause → overlay with Resume / Restart / Exit. Buttons ≥ 44px, with a crossed-out icon when off, and choices persisted (audio.js does the persisting).
+- ⚙️ Settings panel on the start screen: Music volume and SFX volume sliders → `audio.setMusicVolume(0..1)`, `audio.setSfxVolume(0..1)` (persisted).
+- Race: `pause()` / `resume()` freeze and continue the sim and rAF (and `audio` music pauses/resumes).
+
+## 🚦 "GET READY!" before every race (added later)
+- Before EVERY race (every round, and every tournament heat/semi/finale race): the marbles sit lined up behind a visible **start gate** (a bar under the spawn area). A big pulsing **"GET READY!"** button shows; the race does NOT auto-start. When pressed: `fx.countdown()` (3… 2… 1… GO! slam-ins, a beep per number, a horn on GO), then the gate DROPS (animated) and `race.start()`.
+- Race: draws the gate while not started and animates it dropping/sliding away in `start()`. Marbles rest on it in the meantime (the sim may run "settle" physics before start so they line up).
+
+## 👥 Team count 2–8 (added later)
+- Teams mode uses a big kid-friendly −/+ stepper for the number of teams, from `TEAM_MIN` (2) to `TEAM_MAX` (8), with a live split label ("4 teams × 10 marbles"). Sizes are in `config.TEAM_SIZES`: 2→20, 3→13, 4→10, 5→8, 6→7, 7→6, 8→5 each. Use `marbleCountFor(cfg)` and `teamSize(n)`.
+- looks.js: up to 8 clearly different team colors, flags and emojis. Player claiming stays at up to 3 players.
+
+## 🛠 Later: track editor (NOT in this build)
+- "Make your own" is renamed **"Custom race"** (the setup flow). The start screen leaves room for a future **"🛠 Create"** button (track editor, built by a later task).
+- Track objects must stay plain JSON-serializable data (no class instances or functions inside), so an editor can save and load courses.
+
+## 🎨 UI rules (added later, everyone)
+- **No emojis as UI icons.** Every button, toggle, label or heading icon (play, pause, settings, exit, music, SFX, Custom race, Create, tournament trophy, bracket, mode/look/theme/speed choices, back/next, restart…) uses `icon(name)` from `js/icons.js`: Phosphor fill-weight SVGs inlined for offline use, `currentColor`, 1em. Style them to match the chunky outlined buttons. Emojis are allowed ONLY as game content: the "Emojis" marble look and country flags on marbles. No emojis in callout text, banners or headings.
+- **3D button bevel:** the darker bevel must be EXACTLY the same width and corner radius as the button face and only show at the BOTTOM. Use `box-shadow: 0 6px 0 <darker shade>` (no spread, no blur, no separate wider layer or extra border sticking out at the sides), or a `::before/::after` with `inset: 0` + `translateY`. On press: `translateY(4–6px)` and shrink the shadow by the same amount so the button pushes down. Check it with a zoomed-in screenshot.
+
+## 🔤 Fonts (added later, everyone)
+- Self-hosted in `/fonts`, declared in `css/fonts.css` (link it before style.css; it defines `--font-display` and `--font-ui`). No CDN.
+- **Lilita One** (`var(--font-display)`) for display text: title, callouts, countdown, banners, winner text, big button labels. Keep thick outlines and shadows.
+- **Nunito** 700–900 (`var(--font-ui)`) for UI/body: setup labels, standings, names, settings.
+- Canvas text uses the same families (`'Lilita One'` / `'Nunito'`). Await `document.fonts.ready` (plus `document.fonts.load(...)` for both) before drawing or caching any canvas text or sprites.
+
+## Flow (B implements in main.js)
+start → (Play | setup) → ready → loop { generateTrack → new Race → countdown → start → 'done' → resolveRound → race.eliminate(eliminated) + callout(count) → round screen (auto-continue after ~3 s, or tap Next) } → winner.

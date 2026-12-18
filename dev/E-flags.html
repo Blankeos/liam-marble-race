@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>E — flags</title>
+<style>
+  body { margin: 0; padding: 12px; background: linear-gradient(#4fc3ff, #bfe9ff); font-family: ui-rounded, "SF Pro Rounded", "Arial Rounded MT Bold", system-ui, sans-serif; font-weight: 800; color: #1d2b53; }
+  h1 { margin: 4px 0 10px; font-size: 22px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(calc(var(--sz, 64px) + 24px), 1fr)); gap: 8px; }
+  .cell { background: rgba(255,255,255,.75); border-radius: 14px; padding: 6px 4px; text-align: center; font-size: 11px; line-height: 1.1; }
+  .cell canvas { display: block; margin: 0 auto 4px; }
+  .rect { margin-top: 3px; }
+  .trail { display: inline-block; width: 10px; height: 10px; border-radius: 50%; vertical-align: middle; border: 1px solid #1d2b53; }
+</style>
+</head>
+<body>
+<h1 id="h">Flags</h1>
+<div class="grid" id="grid"></div>
+<script type="module">
+  import { COUNTRIES, paintFlag } from '../js/flags.js';
+  const params = new URLSearchParams(location.search);
+  const size = +(params.get('size') || 64);
+  const dpr = Math.min(2, devicePixelRatio || 1);
+  document.getElementById('h').textContent = `Flags — ${COUNTRIES.length} countries (+ fallback "XX")`;
+  const grid = document.getElementById('grid');
+  grid.style.setProperty('--sz', size + 'px');
+  let list = COUNTRIES.concat([{ code: 'XX', name: 'Unknown (fallback)', trail: '#888888' }]);
+  const only = params.get('only');
+  if (only) { const set = only.toUpperCase().split(','); list = list.filter((c) => set.includes(c.code)); }
+  for (const c of list) {
+    const cell = document.createElement('div');
+    cell.className = 'cell';
+    const cv = document.createElement('canvas');
+    cv.width = size * dpr; cv.height = size * dpr;
+    cv.style.width = cv.style.height = size + 'px';
+    const g = cv.getContext('2d');
+    g.scale(dpr, dpr);
+    g.save();
+    g.beginPath(); g.arc(size / 2, size / 2, size / 2 - 2, 0, Math.PI * 2); g.clip();
+    paintFlag(g, c.code, 0, 0, size, size);
+    // light gloss like a marble
+    const gr = g.createRadialGradient(size * 0.35, size * 0.3, 1, size * 0.35, size * 0.3, size * 0.6);
+    gr.addColorStop(0, 'rgba(255,255,255,.45)'); gr.addColorStop(0.4, 'rgba(255,255,255,0)'); gr.addColorStop(1, 'rgba(0,0,0,.18)');
+    g.fillStyle = gr; g.fillRect(0, 0, size, size);
+    g.restore();
+    g.strokeStyle = '#1d2b53'; g.lineWidth = 2; g.beginPath(); g.arc(size / 2, size / 2, size / 2 - 2, 0, Math.PI * 2); g.stroke();
+    cell.append(cv);
+    const r = document.createElement('canvas');
+    r.className = 'rect';
+    r.width = 48 * dpr; r.height = 32 * dpr; r.style.width = '48px'; r.style.height = '32px';
+    const rg = r.getContext('2d'); rg.scale(dpr, dpr); paintFlag(rg, c.code, 0, 0, 48, 32);
+    cell.append(r);
+    const t = document.createElement('div');
+    t.innerHTML = `<span class="trail" style="background:${c.trail}"></span> ${c.code}<br>${c.name}`;
+    cell.append(t);
+    grid.append(cell);
+  }
+</script>
+</body>
+</html>

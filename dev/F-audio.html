@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>F — music + announcer SFX harness</title>
+<style>
+  html, body { margin: 0; min-height: 100%; background: linear-gradient(#4fc3ff, #bfe9ff); touch-action: manipulation;
+    font-family: ui-rounded, "SF Pro Rounded", "Arial Rounded MT Bold", system-ui, sans-serif; font-weight: 800; color: #1d2b53; }
+  main { max-width: 900px; margin: 0 auto; padding: calc(12px + env(safe-area-inset-top)) 12px calc(24px + env(safe-area-inset-bottom)); }
+  h1 { margin: 4px 0 10px; font-size: 26px; color: #fff; -webkit-text-stroke: 1.5px #1d2b53; paint-order: stroke fill; }
+  h2 { margin: 18px 0 8px; font-size: 18px; }
+  .row { display: flex; flex-wrap: wrap; gap: 10px; }
+  button { font: inherit; font-size: 20px; color: #1d2b53; background: #fff; border: 3px solid #1d2b53; border-radius: 16px;
+    padding: 14px 18px; box-shadow: 0 6px 0 #1d2b53; min-width: 120px; }
+  button:active { transform: translateY(4px); box-shadow: 0 2px 0 #1d2b53; }
+  button.on { background: #7ce35b; }
+  button.hot { background: #ffd23f; }
+  button.pink { background: #ff4f9a; color: #fff; }
+  .slider { display: flex; align-items: center; gap: 12px; font-size: 18px; background: #fff; border: 3px solid #1d2b53;
+    border-radius: 16px; padding: 10px 14px; }
+  .slider input { width: 260px; }
+  #status { font-size: 15px; background: rgba(29,43,83,0.8); color: #fff; border-radius: 12px; padding: 8px 12px; margin-top: 12px; }
+  table { border-collapse: collapse; font-size: 13px; background: #fff; margin-top: 10px; width: 100%; }
+  td, th { border: 1px solid #1d2b53; padding: 3px 6px; text-align: right; }
+  td:first-child, th:first-child { text-align: left; }
+  tr.bad td { background: #ffb3c9; }
+</style>
+</head>
+<body>
+<main>
+  <h1>🎵 F — music + announcer SFX</h1>
+  <div class="row">
+    <button id="unlock" class="hot">🔓 Unlock audio</button>
+    <button id="tMusic">🎵 Music</button>
+    <button id="tSfx">🔊 SFX</button>
+  </div>
+
+  <h2>Themes</h2>
+  <div class="row">
+    <button data-music="menu">🎵 Menu</button>
+    <button data-music="race">🏁 Race</button>
+    <button data-music="finale">🔥 Finale</button>
+    <button data-music="">⏹ Stop</button>
+  </div>
+  <div class="row" style="margin-top:10px">
+    <label class="slider">Intensity <input id="int" type="range" min="0" max="1" step="0.01" value="0"> <span id="intv">0.00</span></label>
+  </div>
+
+  <h2>Fanfare + stingers</h2>
+  <div class="row">
+    <button class="pink" id="fanfare">🏆 Fanfare</button>
+    <button data-st="womp">😢 Womp</button>
+    <button data-st="airhorn">📯 Air horn</button>
+    <button data-st="bassdrop">💥 Bass drop</button>
+    <button data-st="riser">🚀 Riser</button>
+    <button data-st="fill">🥁 Fill</button>
+  </div>
+
+  <h2>Callouts (count eliminated)</h2>
+  <div class="row">
+    <button data-co="1">1</button><button data-co="2">2</button><button data-co="3">3</button>
+    <button data-co="4">4</button><button data-co="5">5</button><button data-co="6">6+</button>
+  </div>
+
+  <h2>Offline render check</h2>
+  <div class="row"><button id="test">🧪 Render all + measure</button></div>
+  <div id="status">tap Unlock first (iOS)</div>
+  <div id="out"></div>
+</main>
+<script type="module">
+  import { audio } from '../js/audio.js';
+  const $ = (s) => document.querySelector(s);
+  const status = (s) => { $('#status').textContent = s; };
+  const paint = () => {
+    $('#tMusic').classList.toggle('on', audio.musicOn);
+    $('#tSfx').classList.toggle('on', audio.sfxOn);
+    $('#tMusic').textContent = '🎵 Music ' + (audio.musicOn ? 'ON' : 'OFF');
+    $('#tSfx').textContent = '🔊 SFX ' + (audio.sfxOn ? 'ON' : 'OFF');
+    for (const b of document.querySelectorAll('[data-music]')) b.classList.toggle('on', (audio.playing || '') === b.dataset.music && !!b.dataset.music);
+  };
+  audio.onChange(paint); paint();
+  setInterval(() => { const c = audio.playing ? audio.ctx : null; status(`ctx: ${c ? c.state : '—'} · playing: ${audio.playing || 'nothing'} · intensity ${audio.intensity.toFixed(2)}`); paint(); }, 300);
+
+  $('#unlock').onclick = () => audio.unlock();
+  $('#tMusic').onclick = () => { audio.unlock(); audio.setMusicOn(!audio.musicOn); };
+  $('#tSfx').onclick = () => { audio.unlock(); audio.setSfxOn(!audio.sfxOn); };
+  for (const b of document.querySelectorAll('[data-music]')) b.onclick = () => { audio.unlock(); audio.playMusic(b.dataset.music || null); paint(); };
+  for (const b of document.querySelectorAll('[data-st]')) b.onclick = () => { audio.unlock(); audio.stinger(b.dataset.st); };
+  for (const b of document.querySelectorAll('[data-co]')) b.onclick = () => { audio.unlock(); audio.callout(+b.dataset.co); };
+  $('#fanfare').onclick = () => { audio.unlock(); audio.fanfare(); };
+  $('#int').oninput = (e) => { audio.setIntensity(+e.target.value); $('#intv').textContent = (+e.target.value).toFixed(2); };
+
+  // Offline check: every theme, stinger and callout rendered into an OfflineAudioContext.
+  const CASES = [
+    ['menu', 16.5], ['race', 13], ['race', 13, { intensity: 1 }], ['race-ramp', 20], ['finale', 15],
+    ['fanfare', 4], ['stinger:womp', 2.5], ['stinger:airhorn', 1.6], ['stinger:bassdrop', 2.3], ['stinger:riser', 1.8], ['stinger:fill', 2],
+    ['callout:1', 1], ['callout:2', 1.8], ['callout:3', 2.6], ['callout:5', 3.8], ['callout:6', 4.6],
+    ['race+callout:6', 6, { intensity: 1 }], ['race+callout:3', 4, { intensity: 0.5 }], ['finale+fanfare', 5], ['menu+stinger:womp', 4],
+  ];
+  async function runTests() {
+    const rows = [];
+    for (const [what, sec, opt = {}] of CASES) {
+      const raw = await audio._render(what, sec, { ...opt, clip: false });   // before the soft clipper
+      const fin = await audio._render(what, sec, { ...opt, clip: true });    // what the speaker gets
+      const ok = fin.peak > 0.01 && fin.peak < 1 && fin.nan === 0 && raw.nan === 0 && fin.rms > 0.005;
+      rows.push({ what: what + (opt.intensity ? ' @I=' + opt.intensity : ''), sec, rawPeak: raw.peak, peak: fin.peak, rms: fin.rms, ms: fin.ms, hotPct: fin.hotPct, nan: fin.nan + raw.nan, finalI: fin.finalI, ok });
+    }
+    window.__F_RESULTS = rows;
+    $('#out').innerHTML = '<table><tr><th>case</th><th>sec</th><th>raw peak</th><th>peak</th><th>rms</th><th>% &gt;0.7</th><th>NaN</th><th>render ms</th><th>ok</th></tr>' +
+      rows.map((r) => `<tr class="${r.ok ? '' : 'bad'}"><td>${r.what}</td><td>${r.sec}</td><td>${r.rawPeak}</td><td>${r.peak}</td><td>${r.rms}</td><td>${r.hotPct}</td><td>${r.nan}</td><td>${r.ms}</td><td>${r.ok ? '✅' : '❌'}</td></tr>`).join('') + '</table>';
+    return rows;
+  }
+  window.runTests = runTests;
+  $('#test').onclick = () => { status('rendering…'); runTests().then(() => status('done')); };
+</script>
+</body>
+</html>
