@@ -195,7 +195,11 @@ export function renderStart() {
 }
 
 // ---------- setup ----------
-export function renderSetup(cfg, themes, onChange) {
+/**
+ * customs: saved custom courses (CustomDoc[], newest first). When there are some, a scrollable
+ * "My tracks" row (thumbnail + name) follows "Where to play"; picking one sets cfg.theme = 'custom:<id>'.
+ */
+export function renderSetup(cfg, themes, onChange, customs = []) {
   const root = $('setup-rows');
   root.textContent = '';
   const rows = [
@@ -204,6 +208,7 @@ export function renderSetup(cfg, themes, onChange) {
     { key: 'soloCount', label: 'How many marbles', num: true, show: (c) => c.mode === 'solo' && c.look !== 'months', opts: SOLO_COUNTS.map((n) => ({ id: n, label: String(n) })) },
     { key: 'look', label: 'Marble look', opts: LOOKS },
     { key: 'theme', label: 'Where to play', opts: Object.values(themes).map((t) => ({ id: t.id, label: t.name, emoji: t.emoji })) },
+    customs.length ? { key: 'theme', label: 'My tracks', tracks: true, opts: customs.map((d) => ({ id: 'custom:' + d.id, label: d.name || 'My track', doc: d })) } : null,
     { key: 'speed', label: 'Game speed', opts: SPEEDS },
   ];
   const clampTeams = (n, dir = 0) => validTeamCount(cfg, n, dir);
@@ -221,6 +226,7 @@ export function renderSetup(cfg, themes, onChange) {
     }
   };
   for (const row of rows) {
+    if (!row) continue;
     if (row.stepper) {
       const { el, sync } = teamStepper(cfg, (n) => {
         n = clampTeams(n, Math.sign(n - cfg.teamCount));
@@ -233,6 +239,28 @@ export function renderSetup(cfg, themes, onChange) {
       const rowEl = h('div', { class: 'setup-row' }, h('div', { class: 'row-label', text: row.label }), el);
       rowEls.push({ row, el: rowEl, btns: [], sync });
       root.append(rowEl);
+      continue;
+    }
+    if (row.tracks) {
+      const btns = row.opts.map((o) => h('button', {
+        class: 'opt track-opt',
+        'data-val': String(o.id),
+        'aria-label': o.label,
+        onclick: () => {
+          if (cfg[row.key] === o.id) return;
+          uisfx.toggle(true);
+          cfg[row.key] = o.id;
+          refresh();
+          onChange(cfg);
+        },
+      }, trackThumb(o.doc, themes), h('span', { class: 'track-name', text: o.label })));
+      const strip = h('div', { class: 'seg seg-tracks' }, btns);
+      const el = h('div', { class: 'setup-row row-wide' }, h('div', { class: 'row-label', text: row.label }), strip);
+      rowEls.push({ row, el, btns });
+      root.append(el);
+      // bring the picked course into view
+      const on = btns.find((b) => b.dataset.val === String(cfg[row.key]));
+      if (on) requestAnimationFrame(() => { strip.scrollLeft = Math.max(0, on.offsetLeft - strip.offsetLeft - 8); });
       continue;
     }
     const btns = row.opts.map((o) => h('button', {
@@ -254,6 +282,56 @@ export function renderSetup(cfg, themes, onChange) {
     root.append(el);
   }
   refresh();
+}
+
+/** Thumbnail of a custom course: the editor's saved JPEG, else a tiny sketch of the top of the course. */
+const THUMB_BG = { sky: '#bfe9ff', space: '#24145e', candy: '#ffe3f2', algodoo: '#d7dde3' };
+function trackThumb(doc, themes) {
+  if (doc && typeof doc.thumb === 'string' && doc.thumb.startsWith('data:image/')) {
+    return h('img', { class: 'track-thumb', src: doc.thumb, alt: '', draggable: 'false' });
+  }
+  const W = 64, H = 106;
+  const c = h('canvas', { class: 'track-thumb', 'aria-hidden': 'true' });
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  c.width = W * dpr; c.height = H * dpr;
+  try {
+    const th = (themes && doc && themes[doc.themeId]) || (themes && themes.sky) || {};
+    const g = c.getContext('2d');
+    g.scale(dpr, dpr);
+    g.fillStyle = THUMB_BG[th.id] || THUMB_BG.sky;
+    g.fillRect(0, 0, W, H);
+    const k = W / 1000;
+    g.scale(k, k);
+    g.translate(0, -260);
+    const ink = th.ink || '#1d2b53';
+    g.fillStyle = th.wall || '#ffffff';
+    g.fillRect(0, 0, 25, 3000); g.fillRect(975, 0, 25, 3000);
+    g.lineCap = 'round'; g.lineJoin = 'round';
+    for (const p of (doc && Array.isArray(doc.pieces) ? doc.pieces : [])) {
+      if (!p || !(p.y < 260 + H / k + 400)) continue;
+      const x = Number(p.x) || 0, y = Number(p.y) || 0, rot = Number(p.rot) || 0;
+      g.save(); g.translate(x, y);
+      g.strokeStyle = ink; g.lineWidth = 22;
+      if (p.type === 'block') {
+        g.rotate(rot); g.fillStyle = th.wall || '#fff';
+        g.fillRect(-p.w / 2, -p.h / 2, p.w, p.h); g.lineWidth = 14; g.strokeRect(-p.w / 2, -p.h / 2, p.w, p.h);
+      } else if (p.type === 'ramp' || p.type === 'spinner') {
+        g.rotate(rot); g.beginPath(); g.moveTo(-p.len / 2, 0); g.lineTo(p.len / 2, 0);
+        g.stroke(); g.strokeStyle = p.type === 'spinner' ? (th.spinner || '#ffc928') : (th.wall || '#fff'); g.lineWidth = 12; g.stroke();
+      } else if (p.type === 'peg' || p.type === 'bumper') {
+        g.beginPath(); g.arc(0, 0, Math.max(14, p.r || 14), 0, 7);
+        g.fillStyle = p.type === 'bumper' ? (th.bumper || '#ff8a1f') : (th.peg || '#ffd23f'); g.fill(); g.lineWidth = 8; g.stroke();
+      } else if (p.type === 'funnel') {
+        g.beginPath(); g.moveTo(-p.w / 2, -p.depth / 2); g.lineTo(-p.gap / 2, p.depth / 2);
+        g.moveTo(p.w / 2, -p.depth / 2); g.lineTo(p.gap / 2, p.depth / 2);
+        g.stroke(); g.strokeStyle = th.wall || '#fff'; g.lineWidth = 12; g.stroke();
+      } else if (p.type === 'hole') {
+        g.fillStyle = th.pitDeep || '#0f1a4a'; g.fillRect(-p.w / 2, -p.h / 2, p.w, p.h);
+      }
+      g.restore();
+    }
+  } catch (err) { /* a blank tile is fine */ }
+  return c;
 }
 
 const TEAM_DOT_COLORS = ['#ff4f5e', '#3d8bff', '#3ccf4e', '#ffd23f', '#a259ff', '#ff9a1f', '#ff6ec7', '#2ad4d4'];

@@ -2,6 +2,8 @@
 // start → (Play | Custom race → pick) → loop { generateTrack → Race (lined up behind the gate)
 //   → GET READY! → countdown → start → 'done' → resolveRound → race.eliminate + callout → round screen } → winner
 // start → Countries Tournament → tournament.js (its own screens in #app) → onExit → start
+// start → Create → editor.js (its own screen in #app) → onExit → start | onRace(doc) → setup with 'custom:<id>'
+//   A custom course (cfg.theme = 'custom:<id>', js/custom.js) replaces generateTrack: same course every round.
 //
 // Hooks for other modules (see the end of boot()):
 //   window.__smrPause = { pause(), resume(), attach(target) → detach(), detach(target?), paused }
@@ -54,6 +56,8 @@ let holds = 0;             // >0 while the race is paused (pause overlay and/or 
 let pauseOpen = false;
 let externalPause = null;  // attached by another module (tournament) via window.__smrPause
 let inTournament = false;
+let inEditor = false;
+let gameDoc = null;        // CustomDoc of the game being played when cfg.theme is 'custom:<id>'
 let unlocked = false;
 let wantMusic = null;
 let settingsCtl = null;
@@ -289,18 +293,20 @@ function goStart(dir = 'back') {
 }
 
 function goSetup(dir = 'fwd') {
+  if (!checkTheme(setupCfg, false)) saveCfg(setupCfg);
   ui.renderSetup(setupCfg, M.THEMES, (c) => {
     saveCfg(c);
-    const theme = M.THEMES[c.theme];
+    const theme = themeFor(c);
     if (theme) safe(() => M.setSkyMood(theme.skyMood, 0));
-  });
-  const theme = M.THEMES[setupCfg.theme];
+  }, listDocs());
+  const theme = themeFor(setupCfg);
   if (theme) safe(() => M.setSkyMood(theme.skyMood, 0));
   ui.showScreen('setup', dir);
   music('menu');
 }
 
 function goReady() {
+  checkTheme(setupCfg, true);
   cfg = { ...setupCfg };
   saveCfg(cfg);
   marbles = M.makeMarbles(cfg);
@@ -333,6 +339,8 @@ function startGame(ps, cheer) {
   cheerId = cheer;
   byId = new Map(marbles.map((m) => [m.id, m]));
   if (marbles.length !== marbleCountFor(cfg)) console.warn('[main] makeMarbles returned', marbles.length, 'expected', marbleCountFor(cfg));
+  checkTheme(cfg, true);
+  gameDoc = getDoc(customIdOf(cfg.theme));
   state = M.newGame(cfg, marbles, players);
   startCount = state.alive.length;
   prevSignature = null;
@@ -369,8 +377,83 @@ async function goTournament() {
   }
 }
 
+// ---------- custom courses (js/custom.js, all guarded) ----------
+const CUSTOM = 'custom:';
+const customIdOf = (theme) => (typeof theme === 'string' && theme.startsWith(CUSTOM) ? theme.slice(CUSTOM.length) : null);
+function getDoc(id) {
+  if (!id || !M.custom) return null;
+  try { return M.custom.getCustom(id); } catch (e) { console.error(e); return null; }
+}
+function listDocs() {
+  if (!M.custom) return [];
+  try { return M.custom.listCustom(); } catch (e) { console.error(e); return []; }
+}
+/** Fixes c.theme in place when it points at a course that is gone (or an unknown theme). True if it was fine. */
+function checkTheme(c, tell) {
+  const id = customIdOf(c.theme);
+  if (id ? getDoc(id) : M.THEMES[c.theme]) return true;
+  c.theme = M.THEMES.sky ? 'sky' : Object.keys(M.THEMES)[0];
+  if (id && tell) ui.toast('That track is gone, so we race in the Sky!', 2800, 'sky');
+  return false;
+}
+
+/** Create mode: X's editor (js/editor.js) runs its own screen in #app. */
+function loadEditorCss() {
+  if (document.querySelector('link[href$="css/editor.css"]')) return Promise.resolve();
+  return new Promise((resolve) => {
+    const l = document.createElement('link');
+    l.rel = 'stylesheet';
+    l.href = 'css/editor.css';
+    l.onload = l.onerror = () => resolve();
+    document.head.append(l);
+    setTimeout(resolve, 1500);
+  });
+}
+async function goCreate(docId) {
+  stopFlow();
+  let mod = null;
+  try {
+    [mod] = await Promise.all([import('./editor.js'), loadEditorCss()]);
+  } catch (e) { console.warn('[main] editor.js not available yet', e); }
+  if (!mod || typeof mod.openEditor !== 'function') {
+    ui.toast('Create mode is coming soon!', 2200, 'create');
+    return;
+  }
+  ui.hideScreens();
+  inEditor = true;
+  music('menu');
+  let left = false;
+  const leave = () => {
+    if (left) return false;
+    left = true;
+    inEditor = false;
+    externalPause = null;
+    if (pauseOpen) ui.closePause('stale');
+    clearHolds();
+    refreshRaceCorner();
+    return true;
+  };
+  const onExit = () => { if (leave()) goStart('back'); };
+  const onRace = (doc) => {
+    if (!leave()) return;
+    if (doc && typeof doc.id === 'string' && getDoc(doc.id)) {
+      setupCfg.theme = CUSTOM + doc.id;
+      saveCfg(setupCfg);
+    }
+    goSetup('fwd');
+  };
+  try {
+    await mod.openEditor({ app: document.getElementById('app'), docId, onExit, onRace });
+  } catch (e) {
+    console.error('[main] editor crashed', e);
+    onExit();
+  }
+}
+
 function themeFor(c) {
-  return M.THEMES[c.theme] || M.THEMES.sky || Object.values(M.THEMES)[0];
+  const id = customIdOf(c.theme);
+  const doc = id ? (gameDoc && gameDoc.id === id ? gameDoc : getDoc(id)) : null;
+  return (doc && M.THEMES[doc.themeId]) || M.THEMES[c.theme] || M.THEMES.sky || Object.values(M.THEMES)[0];
 }
 
 function liveTeamCounts() {
@@ -406,6 +489,13 @@ async function runRound(s, reuseTrack) {
   safe(() => M.setSkyMood(theme.skyMood, roundNo));
 
   let pristine = reuseTrack;
+  if (!pristine && gameDoc) {
+    // custom course: the same course every round (re-read, so an edit made meanwhile shows up)
+    try {
+      gameDoc = getDoc(gameDoc.id) || gameDoc;
+      pristine = cloneTrack(M.custom.compileCustom(gameDoc));
+    } catch (e) { console.error('[main] custom course failed, using a generated one', e); }
+  }
   if (!pristine) {
     const t = M.generateTrack({
       seed: (Math.random() * 2147483647) | 0,
@@ -554,6 +644,7 @@ function onAction(action) {
     case 'play': playInstant(); break;
     case 'custom': goSetup('fwd'); break;
     case 'tournament': goTournament(); break;
+    case 'create': goCreate(); break;
     case 'settings': openSettings(); break;
     case 'back':
       if (ui.currentScreen() === 'setup') goStart('back');
@@ -648,7 +739,13 @@ async function loadModules() {
   const [game, tracks, looks, raceMod, fx, sky, juiceMod] = await Promise.all(
     ['game', 'tracks', 'looks', 'race', 'fx', 'sky', 'juice'].map(imp),
   );
+  // custom courses are optional: without custom.js the game just has no My tracks / Create races
+  let custom = null;
+  if (!STUB || !STUB.has('tracks')) {
+    try { custom = await import('./custom.js'); } catch (e) { console.warn('[main] custom.js not available', e); }
+  }
   return {
+    custom,
     newGame: game.newGame, resolveRound: game.resolveRound, teamCounts: game.teamCounts,
     THEMES: tracks.THEMES, generateTrack: tracks.generateTrack,
     makeMarbles: looks.makeMarbles, teamInfo: looks.teamInfo,
@@ -706,6 +803,8 @@ async function boot() {
   // keep fx.sfx in step with audio's SFX switch
   try { if (audio && typeof audio.sfxOn === 'boolean' && !!M.sfx.muted === audio.sfxOn) M.sfx.setMuted(!audio.sfxOn); } catch (e) { /* ignore */ }
   if (audio && typeof audio.onChange === 'function') { try { audio.onChange(() => syncSound()); } catch (e) { console.error(e); } }
+  // the remembered setup may point at a custom course that was deleted since
+  if (!checkTheme(setupCfg, false)) saveCfg(setupCfg);
   ui.initUI({ juice, sfx: M.sfx });
   syncSound();
   refreshRaceCorner();
@@ -745,7 +844,10 @@ async function boot() {
       restart: () => restartRound(),
       get state() { return state; },
       get race() { return race; },
-      get screen() { return inTournament ? 'tournament' : ui.currentScreen(); },
+      get screen() { return inTournament ? 'tournament' : inEditor ? 'editor' : ui.currentScreen(); },
+      goSetup: () => goSetup('fwd'),
+      goCreate: (id) => goCreate(id),
+      get gameDoc() { return gameDoc; },
     };
   }
 }

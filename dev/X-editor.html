@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <title>X — track editor</title>
+  <link rel="stylesheet" href="../css/fonts.css">
+  <link rel="stylesheet" href="../css/style.css">
+  <link rel="stylesheet" href="../css/editor.css">
+</head>
+<body>
+  <!-- X dev harness: opens the track editor directly. ?id=<docId> opens that track, ?fresh clears saved tracks first. -->
+  <canvas id="sky"></canvas>
+  <div id="app"></div>
+  <div id="fx"></div>
+  <div class="hud-corner" id="hud-corner">
+    <button class="btn-icon corner-btn race-only" data-action="fast" aria-label="Fast forward" hidden><span class="fast-txt">2×</span></button>
+    <button class="btn-icon corner-btn race-only" data-action="pause" aria-label="Pause" hidden><span class="ic" data-icon="pause"></span></button>
+    <button class="btn-icon corner-btn snd" data-action="music" aria-label="Music on/off" aria-pressed="true"><span class="ic" data-icon="music"></span></button>
+    <button class="btn-icon corner-btn snd" data-action="sfx" aria-label="Sound effects on/off" aria-pressed="true"><span class="ic" data-icon="sfx"></span></button>
+  </div>
+  <div class="toast" id="toast" hidden></div>
+
+  <script type="module">
+    import * as ui from '../js/ui.js';
+    import { initSky } from '../js/sky.js';
+    import { initFx, sfx } from '../js/fx.js';
+    import { openEditor } from '../js/editor.js';
+
+    const params = new URLSearchParams(location.search);
+    if (params.has('fresh')) { try { localStorage.removeItem('mr.customTracks'); } catch (e) { /* ignore */ } }
+
+    let audio = null;
+    try { audio = (await import('../js/audio.js')).audio; } catch (e) { console.warn('no audio', e); }
+
+    await Promise.race([document.fonts.ready, new Promise((r) => setTimeout(r, 1500))]);
+    initSky(document.getElementById('sky'));
+    initFx(document.getElementById('fx'));
+    ui.initUI({ juice: null, sfx });
+    const syncCorner = () => ui.setCorner({ music: audio ? audio.musicOn : true, sfx: audio ? audio.sfxOn : true, race: { pause: !!pauseTarget, fast: false } });
+
+    // a tiny stand-in for main.js's window.__smrPause (so Test's pause button can be tried here)
+    let pauseTarget = null, paused = false;
+    window.__smrPause = {
+      attach(t) { pauseTarget = t; syncCorner(); return () => window.__smrPause.detach(t); },
+      detach(t) { if (!t || t === pauseTarget) { pauseTarget = null; paused = false; ui.setCorner({ paused: false }); syncCorner(); } },
+    };
+    document.getElementById('hud-corner').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-action]');
+      if (!b) return;
+      if (b.dataset.action === 'music' && audio) { audio.setMusicOn(!audio.musicOn); if (audio.musicOn) audio.playMusic('menu'); }
+      if (b.dataset.action === 'sfx' && audio) audio.setSfxOn(!audio.sfxOn);
+      if (b.dataset.action === 'pause' && pauseTarget) { paused = !paused; paused ? pauseTarget.pause() : pauseTarget.resume(); ui.setCorner({ paused }); }
+      syncCorner();
+    });
+    syncCorner();
+    let unlocked = false;
+    addEventListener('pointerdown', () => {
+      if (unlocked || !audio) return;
+      unlocked = true;
+      try { audio.unlock(); audio.playMusic('menu'); } catch (e) { /* ignore */ }
+    }, { capture: true });
+
+    const app = document.getElementById('app');
+    const open = (docId) => openEditor({
+      app, docId,
+      onExit: () => { ui.toast('Exited (dev: reopening)', 1500, 'exit'); setTimeout(() => open(null), 900); },
+      onRace: (doc) => { window.__xRaced = doc; ui.toast('Race it! → ' + doc.name, 2000, 'finish'); setTimeout(() => open(doc.id), 1200); },
+    }).then((h) => { window.__xEditor = h; });
+    open(params.get('id'));
+  </script>
+</body>
+</html>

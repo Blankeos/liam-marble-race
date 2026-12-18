@@ -1270,3 +1270,51 @@ input { font-family: inherit; -webkit-user-select: text; user-select: text; }
 .btn-icon.btn-exit { color: var(--ink); }
 .btn-icon.btn-exit .ic { font-size: 30px; }
 .btn-icon.btn-exit .ic svg path { stroke: var(--ink); stroke-width: 14px; stroke-linejoin: round; }
+
+/* =====================================================================
+   Y: Create button + My tracks row (Create mode, see CONTRACT.md)
+   ===================================================================== */
+.slot-create { display: contents; }
+/* My tracks: saved custom courses, one scrollable strip under "Where to play" */
+.setup-row.row-wide { grid-column: 1 / -1; min-width: 0; }
+.seg.seg-tracks {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  overflow-y: hidden;
+  /* room for the bottom bevel and the pop animation inside the scroller */
+  padding: 6px 6px 14px;
+  margin: -6px -6px -8px;
+  scroll-snap-type: x proximity;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+}
+.opt.track-opt {
+  flex: 0 0 auto;
+  width: 124px;
+  min-width: 0;
+  padding: 8px 8px 6px;
+  gap: 6px;
+  scroll-snap-align: start;
+}
+.track-thumb {
+  display: block;
+  width: 64px;
+  height: 106px;
+  border: 3px solid var(--ink);
+  border-radius: 12px;
+  object-fit: cover;
+  background: #bfe9ff;
+}
+.track-name {
+  max-width: 100%;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow-wrap: anywhere;
+  text-align: center;
+  font-size: .85em;
+  line-height: 1.1;
+}

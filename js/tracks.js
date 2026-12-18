@@ -379,9 +379,10 @@ function secPits(b, y, p) {
   return b.bottomSince(mark);
 }
 
-function secFinal(b, y) {
-  const h = b.r(108, 128), cx = 500;
-  const ang = b.r(27, 33) * DEG;
+// h (chute half-width) and ang (funnel slope) are random for generated tracks; buildFrame() passes fixed ones.
+// (default params are evaluated in order, so the rng is consumed exactly as before: h, then ang)
+function secFinal(b, y, h = b.r(108, 128), ang = b.r(27, 33) * DEG) {
+  const cx = 500;
   const yy = y + SR;
   const drop = (cx - h - WL) * Math.tan(ang);
   const tipY = yy + drop;
@@ -519,6 +520,48 @@ export function generateTrack(opts = {}) {
 const seqOf = (sig) => sig.split('|').map((p) => p[0]).join('');
 
 // ---------------------------------------------------------------------------------------------
+// Frame for custom (editor-made) courses (extra export, used by js/custom.js): side walls, spawn,
+// gate area and bunting at the top, then the SAME finish funnel, chute and basin as generated tracks,
+// placed so the finish line sits at exactly `finishY`. Returns a Track with no obstacles yet.
+export const FRAME = {
+  spawn: { x0: IL + 45, x1: IR - 45, y0: 30, y1: 250 },
+  courseTop: 330,          // obstacles go below this (the start gate sits just under the spawn rect)
+  chuteHalf: 118,          // half-width of the finish chute (middle of the generator's 108..128)
+  funnelAngle: 30 * DEG,   // finish funnel slope (middle of the generator's 27..33 deg)
+  inner: [IL, IR],         // inner faces of the side walls
+  walls: [WL, WR],         // side wall centre lines
+};
+/** Height of the finish funnel above the finish line: obstacles below finishY - funnelDepth() sit inside the funnel. */
+export function funnelDepth() {
+  return Math.round(SR + (500 - FRAME.chuteHalf - WL) * Math.tan(FRAME.funnelAngle) + 52);
+}
+export function buildFrame(finishY, themeId = 'sky') {
+  const b = new Builder(mulberry32(1));
+  b.decor.push({ type: 'bunting', y: 300 });
+  const top = finishY - funnelDepth();
+  const fin = secFinal(b, top, FRAME.chuteHalf, FRAME.funnelAngle);
+  b.seg(WL, TOP, WL, fin.floorY + 4, 'wall', 'side');
+  b.seg(WR, TOP, WR, fin.floorY + 4, 'wall', 'side');
+  return {
+    width: WORLD_WIDTH,
+    height: fin.floorY + 30,
+    spawn: { ...FRAME.spawn },
+    finishY: fin.finishY,
+    basin: { x0: IL, x1: IR, y0: fin.finishY, y1: fin.floorY },
+    segments: b.segments,
+    pegs: [],
+    spinners: [],
+    pits: [],
+    blocks: [],
+    signature: '',
+    themeId,
+    decor: b.decor,
+    chute: fin.chute,
+    basinPoly: fin.basinPoly,
+  };
+}
+
+// ---------------------------------------------------------------------------------------------
 // Save / load (for the future track editor). A Track is plain JSON data: numbers, strings, arrays
 // and plain objects only (no functions, class instances, Infinity/NaN). Draw caches are keyed by the
 // track object in a module-level Map, never stored on the track.
@@ -542,6 +585,12 @@ export function deserializeTrack(json) {
   for (const s of t.segments) if (!s.kind) s.kind = 'ramp';
   for (const p of t.pegs) { p.hitT = -1; if (!p.kind) p.kind = 'peg'; }
   for (const s of t.spinners) { s.speed = num(s.speed, 0); s.angle0 = num(s.angle0, 0); }
+  // custom courses: filled blocks (draw-only; their 4 edges are 'block'-tagged segments)
+  if (t.blocks !== undefined) {
+    t.blocks = Array.isArray(t.blocks)
+      ? t.blocks.filter((k) => k && [k.x, k.y, k.w, k.h].every((v) => typeof v === 'number' && isFinite(v))).map((k) => ({ ...k, rot: num(k.rot, 0) }))
+      : [];
+  }
   let low = 0;
   for (const s of t.segments) low = Math.max(low, s.y1, s.y2);
   for (const p of t.pegs) low = Math.max(low, p.y + p.r);
@@ -670,12 +719,15 @@ function drawStatic(g, tr, th, y0, y1) {
   drawDecor(g, tr, th, y0, y1, true);
   drawPits(g, tr, th, y0, y1);
   drawSegments(g, tr, th, y0, y1);
+  drawBlocks(g, tr, th, y0, y1);
   drawPitStripes(g, tr, th, y0, y1);
   drawPegs(g, tr, th, y0, y1);
   drawFinish(g, tr, th, y0, y1);
   drawDecor(g, tr, th, y0, y1, false);
 }
 
+// side walls are drawn as solid bands; block edges are drawn as filled blocks (drawBlocks)
+const hidSeg = (s) => s.tag === 'side' || s.tag === 'block';
 const segIn = (s, y0, y1) => Math.max(s.y1, s.y2) + 20 > y0 && Math.min(s.y1, s.y2) - 20 < y1;
 
 function drawSideWalls(g, tr, th, y0, y1) {
@@ -732,7 +784,7 @@ function drawSegments(g, tr, th, y0, y1) {
   // 1) outline
   g.strokeStyle = th.ink; g.lineWidth = SR * 2 + 6;
   g.beginPath();
-  for (const s of segs) if (s.tag !== 'side' && segIn(s, y0, y1)) { g.moveTo(s.x1, s.y1); g.lineTo(s.x2, s.y2); }
+  for (const s of segs) if (!hidSeg(s) && segIn(s, y0, y1)) { g.moveTo(s.x1, s.y1); g.lineTo(s.x2, s.y2); }
   g.stroke();
   // 2) fill
   if (th.glow) { g.shadowColor = th.stripe; g.shadowBlur = 14; }
@@ -745,7 +797,7 @@ function drawSegments(g, tr, th, y0, y1) {
     g.lineWidth = pass === 1 ? 4 : 3;
     g.beginPath();
     for (const s of segs) {
-      if (s.tag === 'side' || !segIn(s, y0, y1)) continue;
+      if (hidSeg(s) || !segIn(s, y0, y1)) continue;
       const dx = s.x2 - s.x1, dy = s.y2 - s.y1, L = Math.hypot(dx, dy) || 1;
       let nx = -dy / L, ny = dx / L; // a normal
       if (ny > 0 || (Math.abs(ny) < 1e-3 && nx * (500 - s.x1) < 0)) { nx = -nx; ny = -ny; } // point "up" (or toward the middle)
@@ -764,9 +816,70 @@ function drawSegments(g, tr, th, y0, y1) {
     g.strokeStyle = th.stripe; g.lineWidth = 3; g.setLineDash([18, 14]);
   }
   g.beginPath();
-  for (const s of segs) if (s.tag !== 'side' && s.tag !== 'pit' && segIn(s, y0, y1)) { g.moveTo(s.x1, s.y1); g.lineTo(s.x2, s.y2); }
+  for (const s of segs) if (!hidSeg(s) && s.tag !== 'pit' && segIn(s, y0, y1)) { g.moveTo(s.x1, s.y1); g.lineTo(s.x2, s.y2); }
   g.stroke();
   g.restore();
+}
+
+// Filled blocks (custom courses). Each block is a rounded rectangle w x h centred at x,y, rotated by rot.
+// Its collision is 4 'block'-tagged capsules inset by SEG_RADIUS, so the drawn edge matches the surface.
+function blockPath(g, k, grow = 0) {
+  const w = Math.max(1, k.w / 2 + grow), h = Math.max(1, k.h / 2 + grow), r = Math.max(0, Math.min(SR + grow, w, h));
+  g.moveTo(-w + r, -h);
+  g.arcTo(w, -h, w, h, r); g.arcTo(w, h, -w, h, r); g.arcTo(-w, h, -w, -h, r); g.arcTo(-w, -h, w, -h, r);
+  g.closePath();
+}
+function drawBlocks(g, tr, th, y0, y1) {
+  const bl = tr.blocks;
+  if (!bl || !bl.length) return;
+  for (const k of bl) {
+    const ext = Math.hypot(k.w, k.h) / 2 + 12;
+    if (k.y + ext < y0 || k.y - ext > y1) continue;
+    g.save();
+    g.translate(k.x, k.y); g.rotate(k.rot || 0);
+    if (th.flat) {
+      // Algodoo: solid gray slab, thin dark outline, no gloss
+      g.beginPath(); blockPath(g, k);
+      g.fillStyle = th.wall; g.fill();
+      g.strokeStyle = th.ink; g.lineWidth = 2; g.stroke();
+      g.restore();
+      continue;
+    }
+    const w = k.w / 2, h = k.h / 2;
+    // chunky dark outline
+    g.beginPath(); blockPath(g, k, 3);
+    g.fillStyle = th.ink;
+    if (th.glow) { g.shadowColor = th.stripe; g.shadowBlur = 14; }
+    g.fill();
+    g.shadowBlur = 0;
+    // body
+    g.beginPath(); blockPath(g, k);
+    g.fillStyle = th.wall; g.fill();
+    g.save(); g.clip();
+    // theme texture
+    if (th.id === 'candy') {
+      g.fillStyle = 'rgba(255,255,255,0.55)';
+      for (let x = -w - k.h; x < w + k.h; x += 34) {
+        g.beginPath(); g.moveTo(x, h); g.lineTo(x + 14, h); g.lineTo(x + 14 + k.h, -h); g.lineTo(x + k.h, -h); g.closePath(); g.fill();
+      }
+    } else if (th.id === 'space') {
+      g.strokeStyle = th.stripe; g.lineWidth = 2.5; g.shadowColor = th.stripe; g.shadowBlur = 8;
+      g.beginPath(); blockPath(g, k, -7); g.stroke();
+      g.shadowBlur = 0;
+    } else {
+      // sky: a dashed sun-yellow stripe along the middle
+      g.strokeStyle = th.stripe; g.lineWidth = 3; g.setLineDash([18, 14]);
+      g.beginPath(); g.moveTo(-w + 12, 0); g.lineTo(w - 12, 0); g.stroke();
+      g.setLineDash([]);
+    }
+    // underside shade + top gloss
+    const sh = Math.min(10, h * 0.45);
+    g.fillStyle = th.wallShade; g.fillRect(-w, h - sh, k.w, sh);
+    g.fillStyle = 'rgba(255,255,255,0.75)';
+    g.beginPath(); g.moveTo(-w + 10, -h + 4); g.lineTo(w - 10, -h + 4); g.lineTo(w - 14, -h + 4 + Math.min(5, h * 0.3)); g.lineTo(-w + 14, -h + 4 + Math.min(5, h * 0.3)); g.closePath(); g.fill();
+    g.restore();
+    g.restore();
+  }
 }
 
 function drawPegs(g, tr, th, y0, y1) {
@@ -924,7 +1037,7 @@ function drawStaticFlat(g, tr, th, y0, y1) {
   const segs = tr.segments;
   g.strokeStyle = th.ink; g.lineWidth = SR * 2 + 3;
   g.beginPath();
-  for (const s of segs) if (s.tag !== 'side' && segIn(s, y0, y1)) { g.moveTo(s.x1, s.y1); g.lineTo(s.x2, s.y2); }
+  for (const s of segs) if (!hidSeg(s) && segIn(s, y0, y1)) { g.moveTo(s.x1, s.y1); g.lineTo(s.x2, s.y2); }
   g.stroke();
   g.lineWidth = SR * 2;
   for (const col of [th.wall, th.stripe, th.red]) {
@@ -932,11 +1045,12 @@ function drawStaticFlat(g, tr, th, y0, y1) {
     g.beginPath();
     for (let i = 0; i < segs.length; i++) {
       const s = segs[i];
-      if (s.tag === 'side' || !segIn(s, y0, y1) || flatSegColor(s, i, th) !== col) continue;
+      if (hidSeg(s) || !segIn(s, y0, y1) || flatSegColor(s, i, th) !== col) continue;
       g.moveTo(s.x1, s.y1); g.lineTo(s.x2, s.y2);
     }
     g.stroke();
   }
+  drawBlocks(g, tr, th, y0, y1);
   // pegs: plain round circles
   const inY = (p) => p.kind !== 'bumper' && p.y + 30 > y0 && p.y - 30 < y1;
   g.fillStyle = th.ink;

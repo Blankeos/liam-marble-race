@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Y: custom courses in every theme</title>
+<link rel="stylesheet" href="../css/fonts.css">
+<style>
+  body { margin: 0; min-height: 100vh; background: linear-gradient(#4fc3ff, #bfe9ff) fixed; font-family: var(--font-ui), sans-serif; color: #1d2b53; }
+  .bar { padding: 8px 12px; font-weight: 900; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .grid { display: grid; grid-template-columns: repeat(var(--cols, 4), 1fr); gap: 8px; padding: 0 8px 8px; }
+  figure { margin: 0; } figcaption { font-weight: 900; text-align: center; }
+  canvas { width: 100%; aspect-ratio: 1 / 1.4; display: block; border: 3px solid #1d2b53; border-radius: 12px; background: rgba(255,255,255,.15); }
+</style>
+</head>
+<body>
+<div class="bar">Template: <select id="tpl"></select> y from <input id="y0" type="number" value="850" step="100" style="width:80px"></div>
+<div class="grid" id="grid"></div>
+<script type="module">
+  import { THEMES, drawTrack, releaseTrackCache } from '../js/tracks.js';
+  import { TEMPLATES, compileCustom } from '../js/custom.js';
+  await document.fonts.ready;
+  const sel = document.getElementById('tpl'), y0In = document.getElementById('y0'), grid = document.getElementById('grid');
+  for (const t of TEMPLATES) sel.append(new Option(t.name, t.id));
+  sel.value = new URLSearchParams(location.search).get('t') || 'holes';
+  const views = Object.values(THEMES).map((th) => {
+    const f = document.createElement('figure'), c = document.createElement('canvas'), cap = document.createElement('figcaption');
+    cap.textContent = th.name; f.append(c, cap); grid.append(f);
+    return { th, c };
+  });
+  let tracks = [];
+  function draw() {
+    tracks.forEach((t) => releaseTrackCache(t));
+    const doc = TEMPLATES.find((t) => t.id === sel.value).doc;
+    tracks = [];
+    for (const v of views) {
+      const tr = compileCustom({ ...doc, themeId: v.th.id });
+      tracks.push(tr);
+      const dpr = Math.min(2, devicePixelRatio || 1), W = v.c.clientWidth * dpr, H = v.c.clientHeight * dpr;
+      v.c.width = W; v.c.height = H;
+      const g = v.c.getContext('2d'), s = W / 1000;
+      g.setTransform(s, 0, 0, s, 0, -Number(y0In.value) * s);
+      drawTrack(g, tr, v.th, 0.5);
+    }
+  }
+  sel.onchange = y0In.onchange = draw;
+  draw();
+</script>
+</body>
+</html>
