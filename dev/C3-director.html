@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>C3 · camera director harness</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; font-family: ui-rounded, "SF Pro Rounded", "Arial Rounded MT Bold", system-ui, sans-serif; }
+  body { background: linear-gradient(#4fc3ff, #bfe9ff); }
+  #sky { position: fixed; inset: 0; width: 100vw; height: 100dvh; z-index: 0; }
+  #race { position: fixed; inset: 0; width: 100vw; height: 100dvh; z-index: 1; touch-action: manipulation; }
+  #fx { position: fixed; inset: 0; z-index: 10; pointer-events: none; }
+  #hud { position: fixed; top: 8px; left: 8px; right: 8px; z-index: 5; display: flex; gap: 8px; align-items: flex-start; flex-wrap: wrap; font-weight: 800; color: #1d2b53; font-size: 14px; }
+  #hud button { font: inherit; padding: 6px 12px; border-radius: 12px; border: 3px solid #1d2b53; background: #ffd23f; }
+  #info { background: rgba(255,255,255,0.8); border-radius: 10px; padding: 4px 8px; white-space: pre; }
+  #result { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 6; background: rgba(255,255,255,0.94); border: 4px solid #1d2b53; border-radius: 18px; padding: 14px 18px; max-width: 86vw; max-height: 70vh; overflow: auto; font-weight: 800; color: #1d2b53; display: none; font-size: 14px; }
+  #result h2 { margin: 0 0 6px; font-size: 22px; }
+  #ready { position: fixed; left: 50%; bottom: 14%; transform: translateX(-50%); z-index: 7; display: none;
+    font: inherit; font-weight: 900; font-size: 34px; color: #fff; letter-spacing: 1px; padding: 18px 40px; border-radius: 26px;
+    border: 4px solid #1d2b53; background: #ff4f9a; box-shadow: 0 8px 0 #1d2b53; -webkit-text-stroke: 1.5px #1d2b53;
+    animation: pulse 0.9s ease-in-out infinite; touch-action: manipulation; }
+  #ready:active { transform: translateX(-50%) translateY(6px); box-shadow: 0 2px 0 #1d2b53; animation: none; }
+  @keyframes pulse { 0%, 100% { transform: translateX(-50%) scale(1); } 50% { transform: translateX(-50%) scale(1.08); } }
+</style>
+<script>
+// Load real modules when present, otherwise map them to A's stubs (import maps remap resolved URLs).
+(function () {
+  const q = new URLSearchParams(location.search);
+  const force = (q.get('stub') || '').split(',');
+  const base = location.pathname.replace(/\/dev\/[^/]*$/, '');
+  const exists = (u) => { try { const x = new XMLHttpRequest(); x.open('HEAD', u, false); x.send(); return x.status === 200; } catch (e) { return false; } };
+  const imports = {};
+  window.__stubs = [];
+  for (const m of ['tracks', 'juice', 'fx', 'looks', 'sky']) {
+    const real = base + '/js/' + m + '.js';
+    if (m === 'sky') { if (!exists(real) || force.includes('all') || force.includes('sky')) window.__noSky = true; continue; }
+    if (force.includes('all') || force.includes(m) || !exists(real)) { imports[real] = base + '/dev/A-stub-' + m + '.js'; window.__stubs.push(m); }
+  }
+  const s = document.createElement('script');
+  s.type = 'importmap';
+  s.textContent = JSON.stringify({ imports });
+  document.currentScript.after(s);
+})();
+</script>
+</head>
+<body>
+<canvas id="sky"></canvas>
+<canvas id="race"></canvas>
+<div id="fx"></div>
+<div id="hud">
+  <button id="speed">1×</button>
+  <button id="pause">⏸ Pause</button>
+  <button id="next">New race</button>
+  <div id="info">loading…</div>
+</div>
+<div id="result"></div>
+<button id="ready">GET READY!</button>
+<script type="module">
+// C3 camera-director harness (copy of A's race harness). Extra params:
+//   &seed=123 (track seed)  &sprint=1 (one marble slips through obstacles for ~1 s after GO and races far ahead)
+//   &nolook=1 (look-ahead off: the camera stays on the pack, to try the FINISHED toast + replay fallback)
+// A's params: ?n=40 &mode=teams&teams=3 &track=stub|real &stub=tracks,juice,fx,looks|all &hl=5 &speed=2 &loop=0 &game=normal
+//   &auto=1 (skip the GET READY button)  &flush=1 (perf: include GPU raster time in "frame work")  &look=flags  &theme=space
+import { Race } from '../js/race.js';
+import { newGame, resolveRound, teamCounts } from '../js/game.js';
+import { minEliminations, DEFAULT_CONFIG } from '../js/config.js';
+import * as tracks from '../js/tracks.js';
+import * as looks from '../js/looks.js';
+import * as fx from '../js/fx.js';
+import { buildTestTrack, THEMES as STUB_THEMES } from './A-stub-tracks.js';
+
+const q = new URLSearchParams(location.search);
+const N = Number(q.get('n') || 40);
+const cfg = { ...DEFAULT_CONFIG, mode: q.get('mode') || 'solo', teamCount: Number(q.get('teams') || 2), soloCount: N, speed: q.get('game') || 'normal', look: q.get('look') || 'colors', theme: q.get('theme') || 'sky' };
+const useStubTrack = q.get('track') === 'stub' || window.__stubs.includes('tracks');
+const loop = q.get('loop') !== '0';
+const $ = (id) => document.getElementById(id);
+const info = $('info'), result = $('result');
+
+if (!window.__noSky) {
+  try { const sky = await import('../js/sky.js'); sky.initSky($('sky')); sky.setSkyMood('day', 0); } catch (e) { console.warn('sky failed', e); }
+}
+try { fx.initFx($('fx')); } catch (e) { console.warn('initFx failed', e); }
+document.addEventListener('pointerdown', () => { try { fx.sfx.unlock(); } catch (e) {} }, { once: true });
+
+const marbles = looks.makeMarbles(cfg);
+const game = newGame(cfg, marbles, []);
+const byId = new Map(marbles.map((m) => [m.id, m]));
+let race = null, speed = Number(q.get('speed') || 1), prevSig = '', round = 0, t0 = 0, log = [];
+let fps = 0, frames = 0, fpsT = performance.now();
+let work = 0, workMax = 0, workN = 0, workAvg = 0, workPeak = 0; // ms spent inside race._frame
+(function tick(now) {
+  frames++;
+  if (now - fpsT > 1000) { fps = frames; frames = 0; fpsT = now; workAvg = workN ? work / workN : 0; workPeak = workMax; work = 0; workN = 0; workMax = 0; }
+  requestAnimationFrame(tick);
+})(performance.now());
+function instrument(r) {
+  const orig = r._frame;
+  const flush = q.get('flush') === '1'; // read back a pixel so GPU raster time is included in the measurement
+  const c2 = flush ? r.canvas.getContext('2d') : null;
+  r._frame = (now) => { const t = performance.now(); orig(now); if (c2) c2.getImageData(0, 0, 1, 1); const d = performance.now() - t; work += d; workN++; if (d > workMax) workMax = d; };
+}
+
+window.__harness = { get race() { return race; }, game, log };
+
+function status(extra = '') {
+  const w = race && race.world;
+  const st = w ? Array.from(w.state.slice(0, w.n)) : [];
+  info.textContent = `stubs: ${window.__stubs.join(',') || 'none'}${useStubTrack ? ' (stub track)' : ''}  n ${N}  fps ${fps}  frame work ${workAvg.toFixed(1)}ms (max ${workPeak.toFixed(1)})${race && race.paused ? '  PAUSED' : ''}\n` +
+    `round ${round}  alive ${game.alive.length}  sim ${w ? (w.t - race.startT).toFixed(1) : 0}s  racing ${st.filter((s) => s === 0).length}  ` +
+    `finished ${race ? race.order.length : 0}  fallen ${race ? race.fallen.length : 0}  nudges ${w ? w.nudgeCount : 0}  rescue ${w ? w.rescueCount : 0}  ${extra}` +
+    (race ? `\ncamera: zoom ${race.zoom.toFixed(2)}  focus ${['leader', 'finish', 'pit', 'last', 'player', 'pack', 'spot', 'pit-zone'][race.director.cur] || '-'}  ` +
+      `on/off screen: finishes ${race.director.stats.finOn}/${race.director.stats.finOff}  falls ${race.director.stats.fallOn}/${race.director.stats.fallOff}  replays ${race.director.stats.replays}` : '');
+}
+setInterval(() => status(), 250);
+
+async function runRound() {
+  result.style.display = 'none';
+  $('ready').style.display = 'none';
+  if (race) race.destroy();
+  round++;
+  const alive = game.alive.map((id) => byId.get(id));
+  const themeId = cfg.theme;
+  const seed = q.has('seed') ? Number(q.get('seed')) + round - 1 : (Math.random() * 1e9) | 0;
+  const track = useStubTrack ? buildTestTrack(round % 3) : tracks.generateTrack({ seed, round, themeId, aliveCount: alive.length, minElims: minEliminations(alive.length, cfg.speed), prevSignature: prevSig });
+  prevSig = track.signature;
+  const theme = (useStubTrack ? STUB_THEMES : (tracks.THEMES || STUB_THEMES))[themeId] || STUB_THEMES.sky;
+  const hlId = q.has('hl') ? Number(q.get('hl')) : alive[0].id;
+  const doneP = new Promise((resolve) => {
+    race = new Race({
+      canvas: $('race'), track, theme, marbles: alive,
+      highlight: { marbleId: cfg.mode === 'solo' ? hlId : null, teams: cfg.mode === 'teams' ? [0] : [] },
+      onEvent: (e) => { log.push({ round, t: race ? +(race.world.t - race.startT).toFixed(2) : 0, ...e }); if (e.type === 'done') resolve(e); },
+    });
+  });
+  race.setSpeed(speed);
+  if (q.get('nolook') === '1') race.director.lookAhead = false;
+  // sprinter: the 2nd marble (not the highlighted one) ghosts through ramps for ~1 s after GO
+  if (q.get('sprint') === '1' && alive.length > 1) {
+    const sp = 1, rr = race, of = rr._frame;
+    rr._frame = (now) => { const w = rr.world; if (rr.running && w.t - rr.startT < 1.0 && w.state[sp] === 0) { w.ghostUntil[sp] = w.t + 0.2; if (w.vy[sp] < 900) w.vy[sp] = 900; } of(now); };
+    window.__sprinter = alive[sp];
+  }
+  instrument(race);
+  window.__race = race;
+  const myRace = race;
+  $('pause').textContent = '⏸ Pause';
+  // GET READY: marbles wait on the start gate until the button is pressed, then 3-2-1-GO and the gate drops
+  if (q.get('auto') === '1') await new Promise((r) => setTimeout(r, 900));
+  else {
+    const btn = $('ready');
+    btn.style.display = 'block';
+    await new Promise((r) => { btn.onclick = () => { btn.onclick = null; btn.style.display = 'none'; try { fx.sfx.unlock(); } catch (e) {} r(); }; });
+    try { await fx.countdown(); } catch (e) { console.warn('countdown failed', e); }
+  }
+  if (myRace !== race) return; // replaced meanwhile
+  race.start();
+  t0 = performance.now();
+  const done = await doneP;
+  const wall = ((performance.now() - t0) / 1000).toFixed(1);
+  const res = resolveRound(game, done);
+  const nm = (id) => byId.get(id).name;
+  result.innerHTML = `<h2>Round ${round} done</h2>` +
+    `sim ${(race.world.t - race.startT).toFixed(1)}s · wall ${wall}s<br>` +
+    `order (${done.order.length}): ${done.order.slice(0, 8).map(nm).join(', ')}${done.order.length > 8 ? ' …' : ''}<br>` +
+    `fallen (${done.fallen.length}): ${done.fallen.map(nm).join(', ') || '—'}<br>` +
+    `unfinished (${done.unfinished.length}): ${done.unfinished.map(nm).join(', ') || '—'}<br>` +
+    `<b>eliminated (${res.eliminated.length}): ${res.eliminated.map(nm).join(', ')}</b><br>` +
+    `alive now ${game.alive.length}${cfg.mode === 'teams' ? ' · teams ' + teamCounts(game).join('/') : ''}` +
+    (res.winnerId != null ? `<h2>🏆 Winner: ${nm(res.winnerId)}</h2>` : '');
+  result.style.display = 'block';
+  window.__lastDone = done; window.__lastResult = res;
+  await race.eliminate(res.eliminated);
+  result.innerHTML += '<br>eliminate() resolved ✔';
+  if (res.winnerId == null && loop) { await new Promise((r) => setTimeout(r, 2500)); runRound(); }
+}
+
+$('speed').onclick = () => { speed = speed === 1 ? 2 : 1; $('speed').textContent = speed + '×'; race && race.setSpeed(speed); };
+$('speed').textContent = speed + '×';
+$('next').onclick = () => runRound();
+$('pause').onclick = () => {
+  if (!race) return;
+  if (race.paused) race.resume(); else race.pause();
+  $('pause').textContent = race.paused ? '▶︎ Resume' : '⏸ Pause';
+};
+runRound();
+</script>
+</body>
+</html>

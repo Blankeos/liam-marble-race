@@ -1,10 +1,13 @@
 // Race: simulation loop + canvas render + camera (owner: A).
+// The camera during the race is js/director.js (scoring, look-ahead, damping, replay/toast/arrows);
+// eliminate() pans and focusWinner() stay here and take over the camera while they run.
 import { World, STEP, ACTIVE, FINISHED, GONE, FROZEN, EV_FINISH, EV_FALL, HIT_BUMPER, HIT_MARBLE } from './physics.js';
 import { drawTrack } from './tracks.js';
 import { Juice } from './juice.js';
 import { sfx } from './fx.js';
 import * as FX from './fx.js';
 import { MARBLE_RADIUS, WORLD_WIDTH, SEG_RADIUS } from './config.js';
+import { Director, EVK_FINISH, EVK_FALL } from './director.js';
 
 const TIMEOUT = 60;          // sim seconds before the race is called
 const FALL_TIME = 0.7;       // sim seconds of shrink/fade before the pop
@@ -118,6 +121,8 @@ export class Race {
     this.zoom = 1; this.camX = (track.width || WORLD_WIDTH) / 2; this.camY = 0;
     this.viewTop = 0; this.viewBottom = 0;
     this._s = { x: 0, y: 0, r: MARBLE_RADIUS, vx: 0, vy: 0, rot: 0, highlighted: false, alpha: 1, scale: 1 };
+    this._slowmo = false; this._photo = false;
+    this.director = new Director(this);
 
     this._onResize = () => { this._resize(); if (this._paused && !this.destroyed && this.W && this.H) this._render(); };
     window.addEventListener('resize', this._onResize);
@@ -259,6 +264,7 @@ export class Race {
     window.removeEventListener('orientationchange', this._onResize);
     if (this._elim) { const r = this._elim.resolve; this._elim = null; r(); }
     if (this._focus) { const r = this._focus.resolve; this._focus = null; if (r) r(); }
+    try { this.director.destroy(); } catch (e) { /* ignore */ }
     if (this._hitsOn) { this._hitsOn = false; try { HITS.stop(); } catch (e) { /* ignore */ } }
     try { this.juice.clear(); } catch (e) { /* ignore */ }
     const c = this.canvas;
@@ -340,6 +346,7 @@ export class Race {
     // Portrait: fit course width. Landscape: centred column, a bit zoomed in.
     this.base = W > H ? Math.min(W / tw, H / 900) : W / tw;
     this._clampCam();
+    if (this.director) this.director.resize();
   }
 
   _initCamera() {
@@ -347,6 +354,7 @@ export class Race {
     this.camX = (this.track.width || WORLD_WIDTH) / 2;
     this.camY = -1e9; // clamp puts the spawn at the top
     this._clampCam();
+    this.director.snap();
   }
 
   _limits() {
@@ -392,6 +400,7 @@ export class Race {
       }
       if (steps === MAX_STEPS_PER_FRAME) this.acc = 0;
       if (this.destroyed) return;
+      if (this.running) this.director.record();
     }
     if (this.gateAnim >= 0 && this.gateAnim <= 1) this.gateAnim += (dt * this.speed) / GATE_OPEN_TIME;
     if (this._hitsOn || this._hitsBegin()) {
@@ -402,6 +411,7 @@ export class Race {
     this._updateElim(dt * this.speed);
     if (this._focus) this._updateFocus(dt);
     this._updateCamera(dt);
+    this.director.tick(dt);
     if (this.W && this.H) this._render();
   }
 
@@ -434,6 +444,7 @@ export class Race {
           const place = this.order.length;
           if (place === 1) this.juice.impact(w.x[i], this.track.finishY, 1.6, '#ffd23f');
           if (place <= 3 || t - this.lastFinishSfx > 0.12) { sfx.play('finish'); this.lastFinishSfx = t; }
+          this.director.onEvent(EVK_FINISH, i, place);
           this._emit({ type: 'finish', id: info.id, place });
         }
       } else if (w.evType[e] === EV_FALL) {
@@ -443,6 +454,7 @@ export class Race {
         if (!this.doneEmitted) {
           this.fallen.push(info.id);
           this.resolved++;
+          this.director.onEvent(EVK_FALL, i, 0);
           this._emit({ type: 'fall', id: info.id });
         }
       }
@@ -553,66 +565,35 @@ export class Race {
 
   _updateCamera(dt) {
     if (!this.W) return;
-    const w = this.world, tr = this.track, n = this.n;
-    const tw = tr.width || WORLD_WIDTH;
-    const visH0 = this.H / this.base; // at zoom 1
-    let tx = tw / 2, ty = this.camY, tz = 1, k = 3;
-    this._slowmo = false; this._photo = false;
-
-    if (this._focus && !this._elim) { this._focusCamera(dt); return; }
-    if (this._elim) {
-      const i = this._elim.list[this._elim.k];
-      tx = w.x[i]; ty = w.y[i]; tz = 1.35; k = 5;
+    if (this._focus && !this._elim) {
+      this._slowmo = false; this._photo = false;
+      this._focusCamera(dt);
+      this.director.snap();
+    } else if (this._elim) {
+      // eliminate(): pan to each marble in turn, then it pops
+      this._slowmo = false; this._photo = false;
+      const w = this.world, i = this._elim.list[this._elim.k];
+      const a = 1 - Math.exp(-dt * 5);
+      this.zoom += (1.35 - this.zoom) * (1 - Math.exp(-dt * 2.5));
+      this.camY += (w.y[i] - this.camY) * a;
+      this.camX += (w.x[i] - this.camX) * a;
+      this._clampCam();
+      this.director.snap();
     } else {
-      let racing = 0, sumW = 0, sumY = 0, sumX = 0;
-      let y1 = -1e9, y2 = -1e9, i1 = -1, i2 = -1, finished = 0, yLast = 1e9;
-      for (let i = 0; i < n; i++) {
-        const st = w.state[i];
-        if (st === FINISHED) { finished++; continue; }
-        if (st !== ACTIVE || this.vis[i] !== 0) continue;
-        racing++;
-        const yy = w.y[i];
-        const wt = this.hl[i] ? 4 : 1;
-        sumW += wt; sumY += yy * wt; sumX += w.x[i] * wt;
-        if (yy < yLast) yLast = yy;
-        if (yy > y1) { y2 = y1; i2 = i1; y1 = yy; i1 = i; } else if (yy > y2) { y2 = yy; i2 = i; }
-      }
-      if (racing === 0) {
-        if (finished > 0 && tr.basin) ty = (tr.finishY + tr.basin.y1) / 2;
-      } else {
-        const mean = sumY / sumW;
-        ty = mean + (y1 - mean) * 0.45;
-        const ahead = y1 - visH0 * 0.36;
-        if (ty < ahead) ty = ahead;
-        if (this.hlIdx >= 0 && w.state[this.hlIdx] === ACTIVE && this.vis[this.hlIdx] === 0) {
-          const hy = w.y[this.hlIdx], m = visH0 * 0.34;
-          if (ty < hy - m) ty = hy - m; else if (ty > hy + m) ty = hy + m;
-        }
-        if (this.running && !this.doneEmitted) {
-          const nearFinish = tr.finishY - y1;
-          // photo finish only matters for 1st place or for the last-place battle
-          if (racing >= 2 && (finished === 0 || racing <= 3) && nearFinish < 260 && nearFinish > -20 && y1 - y2 < 50) {
-            // photo finish
-            this._photo = true;
-            tz = 1.3; ty = (y1 + y2) / 2; tx = (w.x[i1] + w.x[i2]) / 2;
-          } else if (racing <= 3 && (finished > 0 || n <= 3) && y1 - yLast < visH0 * 0.4) {
-            // last-place battle (only while they're close together)
-            tz = 1.15; ty = sumY / sumW; tx = sumX / sumW;
-          }
-          if (racing === 2 && nearFinish < 450 && y1 - yLast < 400) {
-            // final stretch with just two left: slow-mo
-            this._slowmo = true;
-            if (tz < 1.22) { tz = 1.22; ty = (y1 + y2) / 2; tx = (w.x[i1] + w.x[i2]) / 2; }
-          }
-        }
-      }
+      this.director.update(dt);   // race camera (see js/director.js)
     }
+    this._updateView();
+  }
 
-    const a = 1 - Math.exp(-dt * k);
-    this.zoom += (tz - this.zoom) * (1 - Math.exp(-dt * 2.5));
-    this.camY += (ty - this.camY) * a;
-    this.camX += (tx - this.camX) * a;
-    this._clampCam();
+  /** Visible world rect for the current camera (used by hits, the director and culling). */
+  _updateView() {
+    if (!this.W) return;
+    const s = this.base * this.zoom;
+    const visH = this.H / s, visW = this.W / s;
+    this.viewTop = this.camY - visH / 2;
+    this.viewBottom = this.camY + visH / 2;
+    this.viewLeft = this.camX - visW / 2;
+    this._invVisW = 1 / visW;
   }
 
   // ---------- winner focus ----------
@@ -791,12 +772,7 @@ export class Race {
     ctx.clearRect(0, 0, c.width, c.height);
     const S = this.base * this.zoom * this.dpr;
     const ox = this.dpr * this.W / 2 - this.camX * S, oy = this.dpr * this.H / 2 - this.camY * S;
-    const visH = this.H / (this.base * this.zoom);
-    this.viewTop = this.camY - visH / 2;
-    this.viewBottom = this.camY + visH / 2;
-    const visW = this.W / (this.base * this.zoom);
-    this.viewLeft = this.camX - visW / 2;
-    this._invVisW = 1 / visW;
+    this._updateView();
 
     ctx.setTransform(S, 0, 0, S, ox, oy);
     try {
@@ -834,6 +810,7 @@ export class Race {
     ctx.globalAlpha = 1;
     this.juice.drawEffects(ctx);
     if (this._focus) this._drawFocus(ctx, S, ox, oy);
+    this.director.draw(ctx);
   }
 
   // ---------- start gate ----------

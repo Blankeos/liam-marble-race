@@ -108,7 +108,7 @@ export function compileCustom(doc) {
         // 4 wall capsules inset by SEG_RADIUS, so the collision surface is the drawn rectangle
         const hw = Math.max(1, q.w / 2 - SR), hh = Math.max(1, q.h / 2 - SR);
         const P = [[-hw, -hh], [hw, -hh], [hw, hh], [-hw, hh]].map(([u, v]) => [x + u * c - v * s, y + u * s + v * c]);
-        for (let i = 0; i < 4; i++) { const a = P[i], b = P[(i + 1) % 4]; seg(a[0], a[1], b[0], b[1], 'wall', 'block'); }
+        for (let i = 0; i < 4; i++) { const a = P[i], b = P[(i + 1) % 4]; seg(a[0], a[1], b[0], b[1], 'ramp', 'block'); }
         tr.blocks.push({ x: rd(x), y: rd(y), w: rd(q.w), h: rd(q.h), rot: Math.round(rot * 1000) / 1000 });
         break;
       }
