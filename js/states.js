@@ -1,6 +1,6 @@
 // states.js — the "US States" marble look: 50 marbles, one per state, each wearing its real flag.
 //
-// Flags are public-domain state flags (Wikimedia Commons, via flagcdn.com), rasterized once to small
+// Flags are the CURRENT public-domain state flags from Wikimedia Commons ("Flag of <state>.svg"), rasterized once to
 // 640px-tall WebP files at each flag's true proportions, in /flags/us/<abbr>.webp (~1.3 MB total, crisp up to the winner-screen size) and precached by sw.js for offline play.
 // Many state flags are "seal on blue", which reads as a plain blue blob at marble size, so every state
 // marble also gets its 2-letter code (CA, TX, NY…) as a small bold badge.
@@ -99,7 +99,7 @@ function badge(g, w, h, abbr) {
 }
 
 // Horizontal point of the flag to center on the marble (0 = hoist, 1 = fly); default 0.5.
-const FOCUS = { TX: 0.3, NC: 0.3, GA: 0.33, AK: 0.4 };
+const FOCUS = { TX: 0.3, NC: 0.3, GA: 0.33, AK: 0.4, NV: 0.25 };
 
 function painter(s) {
   return (g, w, h) => {

@@ -46,7 +46,7 @@ const FALLBACK_COUNTRIES = [
   ['PT', 'Portugal', '#da291c'], ['NL', 'Netherlands', '#ff7f00'], ['BE', 'Belgium', '#fdda24'], ['CH', 'Switzerland', '#da291c'],
   ['AT', 'Austria', '#ed2939'], ['PL', 'Poland', '#dc143c'], ['UA', 'Ukraine', '#0057b7'], ['NO', 'Norway', '#ba0c2f'],
   ['DK', 'Denmark', '#c8102e'], ['FI', 'Finland', '#002f6c'], ['IE', 'Ireland', '#169b62'], ['GR', 'Greece', '#0d5eaf'],
-  ['TR', 'Turkey', '#e30a17'], ['EG', 'Egypt', '#ce1126'], ['ZA', 'South Africa', '#007749'], ['NG', 'Nigeria', '#008751'],
+  ['TR', 'Türkiye', '#e30a17'], ['EG', 'Egypt', '#ce1126'], ['ZA', 'South Africa', '#007749'], ['NG', 'Nigeria', '#008751'],
   ['KE', 'Kenya', '#006600'], ['AU', 'Australia', '#00247d'], ['NZ', 'New Zealand', '#1a3a8f'], ['ID', 'Indonesia', '#ce1126'],
   ['TH', 'Thailand', '#2d2a8a'], ['VN', 'Vietnam', '#da251d'], ['SG', 'Singapore', '#ef3340'], ['CL', 'Chile', '#d52b1e'],
   ['CO', 'Colombia', '#fcd116'], ['PE', 'Peru', '#d91023'], ['JM', 'Jamaica', '#009b3a'], ['MA', 'Morocco', '#c1272d'],

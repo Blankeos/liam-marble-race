@@ -1,5 +1,5 @@
 // Offline cache: network-first for the app shell so updates land, cache fallback when offline.
-const CACHE = 'marble-race-v14';
+const CACHE = 'marble-race-v15';
 const ASSETS = [
   './',
   'index.html',
@@ -35,7 +35,7 @@ const ASSETS = [
   'js/months.js',
   'js/director.js',
   'js/states.js',
-  // Country flags: lipis/flag-icons (MIT), 1x1 SVGs
+  // Country flags: current official flags from Wikimedia Commons (SVG)
   'flags/world/ae.svg',
   'flags/world/ar.svg',
   'flags/world/at.svg',

@@ -34,18 +34,11 @@ const S = +(q.get('size') || 96);
 const g = document.getElementById('g');
 g.style.setProperty('--cols', q.get('cols') || '5');
 for (const f of list) {
-  let sq;
-  if (set === 'states') {
-    // the bundled file itself, at its true proportions
-    sq = document.createElement('img'); sq.src = '../flags/us/' + f.short.toLowerCase() + '.webp';
-    sq.style.cssText = `height:${Math.round(S * 0.72)}px;width:auto;max-width:${S * 1.5}px;outline:2px solid #1d2b53`;
-  } else {
-    sq = document.createElement('canvas'); sq.width = sq.height = S * dpr; sq.style.width = sq.style.height = S + 'px';
-    const x = sq.getContext('2d');
-    paintFlag(x, f.code, 0, 0, S * dpr, S * dpr);
-    x.strokeStyle = '#1d2b53'; x.lineWidth = 2; x.strokeRect(1, 1, S * dpr - 2, S * dpr - 2);
-  }
-  const ci = document.createElement('canvas'); const C = Math.round(S * 0.62); ci.width = ci.height = C * dpr; ci.style.width = ci.style.height = C + 'px';
+  // the bundled file itself, at its true proportions (what the marble is made from)
+  const sq = document.createElement('img');
+  sq.src = set === 'states' ? '../flags/us/' + f.short.toLowerCase() + '.webp' : '../flags/world/' + f.code.toLowerCase() + '.svg';
+  sq.style.cssText = `height:${Math.round(S * 0.66)}px;width:auto;max-width:${Math.round(S * 1.4)}px;outline:2px solid #1d2b53`;
+  const ci = document.createElement('canvas'); const C = Math.round(S * 0.66); ci.width = ci.height = C * dpr; ci.style.width = ci.style.height = C + 'px';
   const y = ci.getContext('2d'); const r = C * dpr / 2;
   y.save(); y.beginPath(); y.arc(r, r, r - 2, 0, 7); y.clip(); paintFlag(y, f.code, 0, 0, C * dpr, C * dpr); y.restore();
   y.lineWidth = 3; y.strokeStyle = '#1d2b53'; y.beginPath(); y.arc(r, r, r - 2, 0, 7); y.stroke();

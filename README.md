@@ -18,6 +18,7 @@ python3 -m http.server 5170   # then open http://localhost:5170
 
 Credits: Phosphor Icons (MIT), Lilita One and Nunito (SIL OFL).
 
-Flags:
-- Country flags: [lipis/flag-icons](https://github.com/lipis/flag-icons) v7.9.0, MIT License, Copyright (c) 2013 Panayiotis Lipiridis. Bundled as SVGs in `flags/world/` (1x1 variant).
-- US state flags: public-domain state flags from Wikimedia Commons (via flagcdn.com), rasterized to WebP in `flags/us/`.
+Flags (accuracy checked against each flag's current Wikimedia Commons page):
+- Country flags: the current official flags from Wikimedia Commons ("Flag of <country>.svg"; public domain / free licenses per file), svgo-optimized in `flags/world/`.
+- US state flags: the current public-domain state flags from Wikimedia Commons (Minnesota 2024, Utah 2024, Mississippi 2021), rasterized to WebP at true proportions in `flags/us/`.
+- Audit sheets: `dev/F-flags.html?set=countries` and `?set=states`.

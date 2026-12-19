@@ -1,6 +1,6 @@
-// Country flags (owner: E). Real, accurate flags: lipis/flag-icons v7.9.0 (MIT, https://github.com/lipis/flag-icons),
-// bundled locally as optimized SVGs in /flags/world/<code>.svg (the 1x1 variant, made for square/round crops), and
-// precached by sw.js for offline play. No CDN, no emoji.
+// Country flags (owner: E). The CURRENT official flags from Wikimedia Commons ("Flag of <country>.svg", public
+// domain / free), at their real proportions and colors, svgo-optimized into /flags/world/<code>.svg and precached by
+// sw.js for offline play. No CDN, no emoji. Each flag is framed for a round marble (FRAME below).
 //
 // export COUNTRIES: [{ code, name, trail }]          // trail = the flag's main color
 // export paintFlag(ctx, code, x, y, w, h)              // draw the flag into a rect (caller clips to a circle)
@@ -48,7 +48,7 @@ export const COUNTRIES = [
   { code: 'IS', name: 'Iceland', trail: '#02529c' },
   { code: 'IE', name: 'Ireland', trail: '#169b62' },
   { code: 'GR', name: 'Greece', trail: '#0d5eaf' },
-  { code: 'TR', name: 'Turkey', trail: '#e30a17' },
+  { code: 'TR', name: 'Türkiye', trail: '#e30a17' },
   { code: 'EG', name: 'Egypt', trail: '#ce1126' },
   { code: 'ZA', name: 'South Africa', trail: '#007749' },
   { code: 'NG', name: 'Nigeria', trail: '#008751' },
@@ -82,7 +82,7 @@ export const COUNTRIES = [
   { code: 'ET', name: 'Ethiopia', trail: '#078930' },
   { code: 'SN', name: 'Senegal', trail: '#00853f' },
   { code: 'CM', name: 'Cameroon', trail: '#007a5e' },
-  { code: 'CI', name: 'Ivory Coast', trail: '#f77f00' },
+  { code: 'CI', name: 'Côte d\'Ivoire', trail: '#f77f00' },
   { code: 'EE', name: 'Estonia', trail: '#0072ce' },
   { code: 'LT', name: 'Lithuania', trail: '#fdb913' },
   { code: 'TN', name: 'Tunisia', trail: '#e70013' },
@@ -134,15 +134,40 @@ export function loadCountryFlags() {
 }
 export function countryFlagsReady() { return countriesReady; }
 
-/** A country painter: the square (1x1) flag centered on the rect, covering the circle; color fallback until loaded. */
+// How each flag sits on a round marble. Flags keep their real proportions; by default the flag's height
+// fills the marble and its middle shows. fx = which point of the width to center (0 = hoist, 1 = fly;
+// clamped so the marble stays covered). zoom < 1 shrinks the flag so a wide emblem fits, and bg fills
+// the bands above/below (only used where the flag's top and bottom edges are that one color).
+const FRAME = {
+  US: { fx: 0 }, CL: { fx: 0 }, MY: { fx: 0 }, GR: { fx: 0 }, UY: { fx: 0.1 }, CN: { fx: 0.1 },
+  CU: { fx: 0.12 }, CZ: { fx: 0.2 }, PH: { fx: 0.16 }, QA: { fx: 0.36 }, AE: { fx: 0.25 },
+  PK: { fx: 0.62 }, TR: { fx: 0.4 }, SE: { fx: 0.42 }, NO: { fx: 0.4 }, DK: { fx: 0.4 }, FI: { fx: 0.42 },
+  IS: { fx: 0.4 }, ZA: { fx: 0.4 },
+  // wide emblems / stars: shrink to fit, fill above and below with the field color
+  SA: { zoom: 0.7, bg: '#005430' },
+  KZ: { zoom: 0.66, fx: 0.36, bg: '#00abc2' },
+  AU: { zoom: 0.8, fx: 0.42, bg: '#00008b' },
+  NZ: { zoom: 0.66, fx: 0.48, bg: '#012169' },
+  // 2:1 vertical tricolors: shrink to show all three bands; the bands simply continue above and below
+  IE: { zoom: 0.75, bg: 'stretch' }, NG: { zoom: 0.75, bg: 'stretch' },
+};
+
+/** A country painter: the official flag at its real proportions, framed for the marble (see FRAME). */
 function countryPainter(c) {
+  const fr = FRAME[c.code] || {};
   return (g, w, h) => {
-    g.fillStyle = c.trail;
-    g.fillRect(0, 0, w, h);
     const img = IMGS.get(c.code);
+    g.fillStyle = (img && fr.bg && fr.bg !== 'stretch' && fr.bg) || c.trail;
+    g.fillRect(0, 0, w, h);
     if (!img) return;
-    const s = Math.min(w, h);
-    g.drawImage(img, (w - s) / 2, (h - s) / 2, s, s);
+    const R = Math.min(w, h) / 2.08;                       // the marble circle, centered in the rect
+    const iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
+    const dh = Math.min(w, h) * (fr.zoom || 1);
+    const dw = dh * (iw / ih);
+    const fx = fr.fx == null ? 0.5 : fr.fx;
+    const x = Math.min(w / 2 - R, Math.max(w / 2 + R - dw, w / 2 - fx * dw));
+    if (fr.bg === 'stretch') g.drawImage(img, x, 0, dw, h);   // vertical bands continue (no distortion of bands)
+    g.drawImage(img, x, (h - dh) / 2, dw, dh);
   };
 }
 
@@ -181,7 +206,7 @@ export function flagsRev() { return rev; }
 const bump = () => { cache.clear(); rev++; };
 onStatesLoaded(bump);
 countryListeners.add(bump);
-// Countries are the default look: start decoding right away (local files, ~260 KB).
+// Countries are the default look: start decoding right away (local files, ~390 KB).
 if (typeof window !== 'undefined') loadCountryFlags();
 const hasDOM = typeof document !== 'undefined' || typeof OffscreenCanvas !== 'undefined';
 function bucket(px) {
