@@ -115,6 +115,7 @@ class Builder {
   constructor(rng) {
     this.rng = rng;
     this.segments = []; this.pegs = []; this.spinners = []; this.pits = []; this.decor = [];
+    this.zones = []; this.checkpoints = []; // 🟥 red pads + respawn checkpoints (CONTRACT "Red = respawn")
     this.shapes = []; // obstacles for clearance tests (side walls handled separately)
     this.sig = [];
     this.sections = [];
@@ -427,7 +428,18 @@ function pickType(b, prev, counts, first, room, wantSpread) {
  * (DOUBLE/TRIPLE happen on their own); few -> fewer/smaller; 2-3 left -> none (clean 1v1 finale).
  * Tuned with full-game sims in dev/R-games.mjs.
  */
-export const DANGER = { slope: 0.35, offset: 2, cap: 8, perStage: 0.04, maxStages: 5, fill: 1, capMax: 4, skew: 0.5, wild: 0.08, wildCap: 6 };
+export const DANGER = {
+  slope: 0.35, offset: 2, cap: 8, perStage: 0.04, maxStages: 5, fill: 1, capMax: 4, skew: 0.5, wild: 0.08, wildCap: 6,
+  // 🟥 red = respawn pieces per course (redBudget): redBase + redSlope * alive, at most redMax;
+  // 3 left -> redFew, 2 left -> none (clean 1v1). Red only costs time, so it mostly decides last places.
+  redBase: 1, redSlope: 0.05, redMax: 4, redFew: 1,
+  redPad: [44, 72], redPadH: [26, 34],     // red pad size (w, h): small, clearly avoidable
+  redBar: [64, 110],                      // free-standing red bar length
+  redSpin: 0.8,                           // chance a spinner section gets red arms (else a red pad) when a row allows it
+  redSpinLen: 220,                        // only spinners up to this long get red arms (big sweepers catch too many)
+  redWall: 120,                           // red pads stay this far from the side walls (marbles stream down the walls)
+  redBarWall: 150,                        // red bars too (they'd block a wall stream)
+};
 export function pitBudget(aliveCount) {
   const alive = Math.max(1, aliveCount | 0);
   const E = alive <= 3 ? 0 : Math.min(DANGER.cap, Math.max(0, DANGER.slope * (alive - DANGER.offset)));
@@ -447,6 +459,190 @@ export function pitCapFor(seedNum, aliveCount) {
   // a random fill level so rounds vary (sometimes 1-2 out, sometimes 4-5), never above capMax
   const top = Math.max(1, Math.min(DANGER.capMax, Math.ceil(E + DANGER.fill)));
   return Math.max(1, Math.ceil(top * Math.pow(rng(), DANGER.skew))); // skew < 1 leans toward the top
+}
+
+// ---------------------------------------------------------------------------------------------
+// 🟥 Red = respawn (CONTRACT.md). Red pieces only cost time (the marble goes back to the last
+// checkpoint), so they scale with marbles alive like pits, and every section keeps a non-red path.
+
+const MR = MARBLE_RADIUS;
+const RED_TOP = 900;         // no red above this: the start gate area and the first drop stay clean (spawn respawns are invulnerable down to ~here)
+const CP_DROP = 30;          // respawned marbles are dropped at checkpoint.y + CP_DROP
+
+/** How many red pieces a generated course gets with `aliveCount` marbles alive. */
+export function redBudget(aliveCount) {
+  const a = Math.max(1, aliveCount | 0);
+  if (a <= 2) return 0;
+  if (a <= 3) return DANGER.redFew;
+  return Math.max(0, Math.min(DANGER.redMax, Math.round(DANGER.redBase + DANGER.redSlope * a)));
+}
+
+/** Distance from point to an axis-aligned rect {x,y,w,h} (0 inside). */
+function ptRectDist(px, py, R) {
+  const dx = Math.max(R.x - px, 0, px - (R.x + R.w)), dy = Math.max(R.y - py, 0, py - (R.y + R.h));
+  return Math.hypot(dx, dy);
+}
+const rectGap = (A, B) => Math.hypot(Math.max(0, A.x - (B.x + B.w), B.x - (A.x + A.w)), Math.max(0, A.y - (B.y + B.h), B.y - (A.y + A.h)));
+
+/** Is a red pad (centre x,y, size w x h) clear of every obstacle by `gap`, and of pits/zones? */
+function padClear(b, x, y, w, h, gap = 2 * MR + 4) {
+  if (x - w / 2 - IL < SAFE || IR - (x + w / 2) < SAFE) return false;
+  const C = { c: 0, s: { x1: x - w / 2 + h / 2, y1: y, x2: x + w / 2 - h / 2, y2: y }, r: h / 2 };
+  for (let i = b.shapes.length - 1; i >= 0; i--) if (shapeClearance(C, b.shapes[i]) < gap) return false;
+  const R = { x: x - w / 2, y: y - h / 2, w, h };
+  for (const p of b.pits) if (rectGap(R, p) < SAFE) return false;
+  for (const z of b.zones) if (rectGap(R, z) < SAFE * 1.5) return false;
+  return true;
+}
+function addRedPad(b, s) {
+  for (let k = 0; k < 50; k++) {
+    const w = b.r(DANGER.redPad[0], DANGER.redPad[1]), h = b.r(DANGER.redPadH[0], DANGER.redPadH[1]);
+    const ylo = Math.max(s.y0, RED_TOP) + h / 2 + 6, yhi = s.y1 - h / 2 - 6;
+    if (yhi <= ylo) return false;
+    const x = b.r(IL + DANGER.redWall + w / 2, IR - DANGER.redWall - w / 2), y = b.r(ylo, yhi);
+    if (!padClear(b, x, y, w, h)) continue;
+    b.zones.push({ x: rd(x - w / 2), y: rd(y - h / 2), w: rd(w), h: rd(h) });
+    return true;
+  }
+  return false;
+}
+function addRedBar(b, s) {
+  for (let k = 0; k < 120; k++) {
+    const len = b.r(DANGER.redBar[0], DANGER.redBar[1]);
+    const a = b.r(22, 40) * DEG * (b.rng() < 0.5 ? 1 : -1);
+    const hx = Math.abs(Math.cos(a)) * len / 2, hy = Math.sin(a) * len / 2, ay = Math.abs(hy);
+    const ylo = Math.max(s.y0, RED_TOP) + ay + SR + 6, yhi = s.y1 - ay - SR - 6;
+    if (yhi <= ylo) return false;
+    const x = b.r(IL + DANGER.redBarWall + SR + hx, IR - DANGER.redBarWall - SR - hx), y = b.r(ylo, yhi);
+    if (!b.clearSeg(x - hx, y - hy, x + hx, y + hy, TRACK_TUNING.minGap + 4)) continue; // >= 3 marble diameters all round
+    const R = { x: x - hx - SR, y: y - ay - SR, w: 2 * (hx + SR), h: 2 * (ay + SR) };
+    if (b.pits.some((p) => rectGap(R, p) < SAFE) || b.zones.some((z) => rectGap(R, z) < SAFE)) continue;
+    b.seg(x - hx, y - hy, x + hx, y + hy, 'ramp').danger = true;
+    return true;
+  }
+  return false;
+}
+/** Red arms on ONE spinner hub of a row that has 2+ hubs (never more than half of a row). */
+function addRedSpinner(b, s) {
+  const rows = new Map();
+  for (const sp of b.spinners) {
+    if (sp.y < s.y0 || sp.y > s.y1) continue;
+    const key = Math.round(sp.y);
+    if (!rows.has(key)) rows.set(key, new Map());
+    const hubs = rows.get(key), hk = sp.x + ',' + sp.y;
+    if (!hubs.has(hk)) hubs.set(hk, []);
+    hubs.get(hk).push(sp);
+  }
+  const ok = [];
+  for (const hubs of rows.values()) {
+    const list = [...hubs.values()];
+    const red = list.filter((h) => h[0].danger).length;
+    if (red + 1 <= Math.floor(list.length / 2)) for (const h of list) if (!h[0].danger && h[0].len <= DANGER.redSpinLen && h[0].y - h[0].len / 2 > RED_TOP) ok.push(h);
+  }
+  if (!ok.length) return false;
+  ok.sort((p, q) => p[0].len - q[0].len); // the smaller hubs first (a big red sweeper would catch too many)
+  const hub = ok[Math.floor(b.rng() * Math.min(2, ok.length))];
+  for (const sp of hub) sp.danger = true; // a "+" spinner is two bars on one hub: both red
+  return true;
+}
+
+/**
+ * Sprinkle `count` red pieces over the course: red pads and short red bars in peg fields, bumper
+ * fields and split lanes; red arms on one hub of a spinner row. Never on zig-zag ramps (every marble
+ * rides them), funnels, side walls, the finish, pit rows or the start area; at most one per split.
+ */
+function addRed(b, count) {
+  if (count <= 0) return 0;
+  const secs = b.sections.filter((s) => 'PBXS'.includes(s.type) && s.y1 > RED_TOP + 60);
+  const used = new Map(), dead = new Set();
+  let made = 0;
+  for (let tries = 0; made < count && tries < count * 10; tries++) {
+    const cap = (s) => (s.type === 'P' || s.type === 'B' ? 2 : 1);
+    const fresh = secs.filter((s) => !dead.has(s) && !used.get(s));
+    const pool = fresh.length ? fresh : secs.filter((s) => !dead.has(s) && (used.get(s) || 0) < cap(s));
+    if (!pool.length) break;
+    const s = b.pick(pool);
+    let ok = false;
+    if (s.type === 'S') ok = (b.rng() < DANGER.redSpin && addRedSpinner(b, s)) || addRedPad(b, s);
+    else if (s.type === 'X') ok = b.rng() < 0.5 ? addRedPad(b, s) || addRedBar(b, s) : addRedBar(b, s) || addRedPad(b, s); // one lane only (1 per split)
+    else ok = b.rng() < (s.type === 'B' ? 0.25 : 0.6) ? addRedPad(b, s) || addRedBar(b, s) : addRedBar(b, s) || addRedPad(b, s);
+    if (ok) { used.set(s, (used.get(s) || 0) + 1); made++; } else dead.add(s);
+  }
+  return made;
+}
+
+/**
+ * Clear drop spots for a checkpoint at line `y` (extra export, used by js/custom.js too): x positions
+ * where a marble placed at (x, y + 30) is at least ~2 marble radii clear of every shape, pit and red
+ * pad. Prefers spots with no red piece or pit right below them (so a respawn never drops straight
+ * back onto red). Returns up to `max` x values spread across the course (may be fewer, even none).
+ */
+export function respawnSpots(tr, y, { gap = 2 * MR, max = 6 } = {}) {
+  const yy = y + CP_DROP, reach = MR + gap + 1;
+  const near = [], below = [];
+  for (const s of tr.segments || []) {
+    const lo = Math.min(s.y1, s.y2) - SR, hi = Math.max(s.y1, s.y2) + SR;
+    if (hi > yy - reach && lo < yy + reach) near.push({ c: 0, s, r: SR });
+    if (s.danger && hi > yy && lo < yy + 320) below.push([Math.min(s.x1, s.x2) - SR, Math.max(s.x1, s.x2) + SR]);
+  }
+  for (const p of tr.pegs || []) if (Math.abs(p.y - yy) < p.r + reach) near.push({ c: 1, x: p.x, y: p.y, r: p.r });
+  for (const s of tr.spinners || []) {
+    const R = s.len / 2 + SPINNER_RADIUS;
+    if (Math.abs(s.y - yy) < R + reach) near.push({ c: 1, x: s.x, y: s.y, r: R });
+    if (s.danger && s.y + R > yy && s.y - R < yy + 320) below.push([s.x - R, s.x + R]);
+  }
+  const rects = [...(tr.pits || []), ...(tr.zones || [])];
+  for (const R of rects) if (R.y + R.h > yy && R.y < yy + 320) below.push([R.x, R.x + R.w]);
+  const good = [], all = [];
+  for (let x = IL + MR + gap; x <= IR - MR - gap; x += 10) {
+    const C = { c: 1, x, y: yy, r: MR };
+    if (near.some((sh) => shapeClearance(C, sh) < gap)) continue;
+    if (rects.some((R) => ptRectDist(x, yy, R) < MR + gap)) continue;
+    all.push(x);
+    if (!below.some(([a, c]) => x > a - 26 && x < c + 26)) good.push(x);
+  }
+  const src = good.length >= 3 ? good : all;
+  if (!src.length) return [];
+  // spread: evenly spaced picks over the valid spots, at least 2 marble diameters apart
+  const want = Math.min(max, src.length), out = [];
+  for (let k = 0; k < want; k++) {
+    const x = src[Math.round(want === 1 ? (src.length - 1) / 2 : (k * (src.length - 1)) / (want - 1))];
+    if (!out.length || x - out[out.length - 1] >= 4 * MR + 4) out.push(Math.round(x));
+  }
+  return out;
+}
+
+/**
+ * 1-3 checkpoints in the clear gaps between sections (gap >= 100), after roughly each third
+ * (quarter on very long courses). Returns the indices of the gaps used (decor skips them).
+ */
+function addCheckpoints(b, top, bottom) {
+  const L = bottom - top;
+  const n = L < 1500 ? 0 : L < 2000 ? 1 : L < 3900 ? 2 : 3;
+  const used = new Set();
+  if (!n) return used;
+  const tr = { segments: b.segments, pegs: b.pegs, spinners: b.spinners, pits: b.pits, zones: b.zones };
+  const gaps = [];
+  for (let i = 0; i < b.sections.length - 1; i++) {
+    const s = b.sections[i], nx = b.sections[i + 1], g = nx.y0 - s.y1;
+    if (g < 100) continue;
+    const y = Math.round(Math.max(s.y1 + 14, (s.y1 + nx.y0) / 2 - CP_DROP));
+    gaps.push({ i, y });
+  }
+  let last = -1e9;
+  for (let j = 1; j <= n; j++) {
+    const target = top + (L * j) / (n + 1);
+    const cand = gaps.filter((g) => !used.has(g.i) && g.y - last >= 550 && Math.abs(g.y - target) < L / (n + 1) * 0.6)
+      .sort((p, q) => Math.abs(p.y - target) - Math.abs(q.y - target));
+    for (const g of cand) {
+      const xs = respawnSpots(tr, g.y);
+      if (xs.length < 3) continue;
+      b.checkpoints.push({ y: g.y, xs });
+      used.add(g.i); last = g.y;
+      break;
+    }
+  }
+  return used;
 }
 
 function build(seedNum, opts) {
@@ -493,11 +689,20 @@ function build(seedNum, opts) {
   // side walls (added last so clearance tests above only saw the inner obstacles)
   b.seg(WL, TOP, WL, fin.floorY + 4, 'wall', 'side');
   b.seg(WR, TOP, WR, fin.floorY + 4, 'wall', 'side');
-  // light, non-colliding decorations in the margins between sections
+  // 🟥 red pieces + checkpoints, on their own random stream so pits/sections/decor stay as tuned
+  const mainRng = b.rng;
+  b.rng = mulberry32((seedNum ^ 0x7ed5afe) >>> 0);
+  const redCount = addRed(b, redBudget(opts.aliveCount ?? 20));
+  const cpGaps = addCheckpoints(b, 350, fin.basinPoly[1]);
+  b.rng = mainRng;
+  // light, non-colliding decorations in the margins between sections (not where a checkpoint sits)
   for (let i = 0; i < b.sections.length - 1; i++) {
     const s = b.sections[i], nx = b.sections[i + 1];
     const gy = (s.y1 + nx.y0) / 2;
-    if (nx.y0 - s.y1 > 80) b.decor.push({ type: 'bit', x: b.rng() < 0.5 ? b.r(60, 200) : b.r(800, 940), y: gy, s: b.r(0.7, 1.2), k: b.ri(0, 2) });
+    if (nx.y0 - s.y1 > 80) {
+      const d = { type: 'bit', x: b.rng() < 0.5 ? b.r(60, 200) : b.r(800, 940), y: gy, s: b.r(0.7, 1.2), k: b.ri(0, 2) };
+      if (!cpGaps.has(i)) b.decor.push(d);
+    }
   }
   return {
     width: WORLD_WIDTH,
@@ -509,6 +714,8 @@ function build(seedNum, opts) {
     pegs: b.pegs,
     spinners: b.spinners,
     pits: b.pits,
+    zones: b.zones,
+    checkpoints: b.checkpoints,
     signature: b.sig.join('|'),
     // extras (not in the contract): for drawing and debugging
     seed: seedNum,
@@ -519,6 +726,7 @@ function build(seedNum, opts) {
     sections: b.sections,
     pitExpect: pitBudget(opts.aliveCount ?? 20).expected,
     pitCap: pitCapFor(seedNum, opts.aliveCount ?? 20),
+    redCount,
   };
 }
 
@@ -574,6 +782,8 @@ export function buildFrame(finishY, themeId = 'sky') {
     pegs: [],
     spinners: [],
     pits: [],
+    zones: [],
+    checkpoints: [],
     blocks: [],
     signature: '',
     themeId,
@@ -604,6 +814,13 @@ export function deserializeTrack(json) {
   t.spinners = Array.isArray(t.spinners) ? t.spinners : [];
   t.pits = Array.isArray(t.pits) ? t.pits : [];
   t.decor = Array.isArray(t.decor) ? t.decor : [];
+  // 🟥 red = respawn: red pads (rects like pits) and checkpoints { y, xs }; older tracks have none
+  const fin = (v) => typeof v === 'number' && isFinite(v);
+  t.zones = Array.isArray(t.zones) ? t.zones.filter((z) => z && [z.x, z.y, z.w, z.h].every(fin) && z.w > 0 && z.h > 0) : [];
+  t.checkpoints = Array.isArray(t.checkpoints)
+    ? t.checkpoints.filter((c) => c && fin(c.y)).map((c) => ({ ...c, xs: Array.isArray(c.xs) ? c.xs.filter(fin) : [] })).sort((a, b) => a.y - b.y)
+    : [];
+  for (const s of [...t.segments, ...t.spinners]) if ('danger' in s && s.danger !== true) delete s.danger;
   for (const s of t.segments) if (!s.kind) s.kind = 'ramp';
   for (const p of t.pegs) { p.hitT = -1; if (!p.kind) p.kind = 'peg'; }
   for (const s of t.spinners) { s.speed = num(s.speed, 0); s.angle0 = num(s.angle0, 0); }
@@ -743,13 +960,17 @@ function drawStatic(g, tr, th, y0, y1) {
   drawSegments(g, tr, th, y0, y1);
   drawBlocks(g, tr, th, y0, y1);
   drawPitStripes(g, tr, th, y0, y1);
+  drawDangerSegs(g, tr, th, y0, y1);
+  drawZones(g, tr, th, y0, y1);
   drawPegs(g, tr, th, y0, y1);
+  drawCheckpoints(g, tr, th, y0, y1);
   drawFinish(g, tr, th, y0, y1);
   drawDecor(g, tr, th, y0, y1, false);
 }
 
 // side walls are drawn as solid bands; block edges are drawn as filled blocks (drawBlocks)
-const hidSeg = (s) => s.tag === 'side' || s.tag === 'block';
+// danger (red) segments are drawn by drawDangerSegs
+const hidSeg = (s) => s.tag === 'side' || s.tag === 'block' || s.danger === true;
 const segIn = (s, y0, y1) => Math.max(s.y1, s.y2) + 20 > y0 && Math.min(s.y1, s.y2) - 20 < y1;
 
 function drawSideWalls(g, tr, th, y0, y1) {
@@ -1020,9 +1241,105 @@ function drawBasin(g, tr, th, y0, y1) {
   g.restore();
 }
 
+// ---- 🟥 red = respawn pieces + checkpoints (static parts; the pulsing glow is in drawDynamic) ----
+// Danger red is the same in every theme: a hot red with a dark maroon outline and light diagonal
+// hazard stripes (bumpers, even the Classic red ones, never get stripes or the glow).
+const RED = { fill: '#ff2a2a', edge: '#6b0014', shade: '#c4121f', stripe: 'rgba(255,236,236,0.78)' };
+const cpGreen = (th) => (th.flat ? th.stripe : '#2fd35a');
+const CP_DARK = '#137a2c';
+
+/** Diagonal hazard stripes over the rect (x0..x0+w, -h/2..h/2) in the current (clipped) frame. */
+function hazardStripes(g, x0, w, h, step = 13) {
+  g.fillStyle = RED.stripe;
+  g.beginPath();
+  for (let u = x0 - h; u < x0 + w + h; u += step) {
+    g.moveTo(u, h / 2); g.lineTo(u + step * 0.42, h / 2); g.lineTo(u + step * 0.42 + h, -h / 2); g.lineTo(u + h, -h / 2); g.closePath();
+  }
+  g.fill();
+}
+/** A red bar of length L along +x from the origin (current transform), thickness 2*rad. */
+function redBar(g, L, rad, flat) {
+  g.lineCap = 'round';
+  g.strokeStyle = RED.edge; g.lineWidth = rad * 2 + (flat ? 3 : 6);
+  g.beginPath(); g.moveTo(0, 0); g.lineTo(L, 0); g.stroke();
+  g.strokeStyle = RED.fill; g.lineWidth = rad * 2;
+  g.stroke();
+  g.save();
+  g.beginPath(); g.moveTo(0, -rad); g.lineTo(L, -rad); g.arc(L, 0, rad, -Math.PI / 2, Math.PI / 2); g.lineTo(0, rad); g.arc(0, 0, rad, Math.PI / 2, Math.PI * 1.5); g.closePath();
+  g.clip();
+  hazardStripes(g, -rad, L + 2 * rad, rad * 2, 12);
+  if (!flat) {
+    g.fillStyle = 'rgba(120,0,20,0.35)'; g.fillRect(-rad, rad * 0.45, L + 2 * rad, rad);           // underside shade
+    g.fillStyle = 'rgba(255,255,255,0.55)'; g.fillRect(2, -rad * 0.72, Math.max(0, L - 4), rad * 0.34); // top gloss
+  }
+  g.restore();
+}
+function drawDangerSegs(g, tr, th, y0, y1) {
+  for (const s of tr.segments) {
+    if (s.danger !== true || !segIn(s, y0, y1)) continue;
+    const dx = s.x2 - s.x1, dy = s.y2 - s.y1;
+    g.save();
+    g.translate(s.x1, s.y1); g.rotate(Math.atan2(dy, dx));
+    redBar(g, Math.hypot(dx, dy), SR, th.flat);
+    g.restore();
+  }
+}
+function zonePath(g, z, grow = 0) {
+  const x = z.x - grow, y = z.y - grow, w = z.w + 2 * grow, h = z.h + 2 * grow, r = Math.max(0, Math.min(8 + grow, w / 2, h / 2));
+  g.moveTo(x + r, y);
+  g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r); g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r);
+  g.closePath();
+}
+function drawZones(g, tr, th, y0, y1) {
+  for (const z of tr.zones || []) {
+    if (z.y + z.h + 30 < y0 || z.y - 30 > y1) continue;
+    g.save();
+    g.beginPath(); zonePath(g, z, th.flat ? 1.5 : 3); g.fillStyle = RED.edge; g.fill();
+    g.beginPath(); zonePath(g, z); g.fillStyle = RED.fill; g.fill();
+    g.clip();
+    g.translate(0, z.y + z.h / 2);
+    hazardStripes(g, z.x, z.w, z.h, 16);
+    if (!th.flat) {
+      g.fillStyle = 'rgba(120,0,20,0.35)'; g.fillRect(z.x, z.h / 2 - Math.min(8, z.h * 0.25), z.w, 8);
+      g.fillStyle = 'rgba(255,255,255,0.6)'; g.fillRect(z.x + 8, -z.h / 2 + 4, z.w - 16, Math.min(5, z.h * 0.15));
+    }
+    g.restore();
+  }
+}
+function drawCheckpoints(g, tr, th, y0, y1) {
+  const cps = tr.checkpoints;
+  if (!cps || !cps.length) return;
+  const col = cpGreen(th);
+  for (const c of cps) {
+    if (c.y + 30 < y0 || c.y - 70 > y1) continue;
+    g.save();
+    g.lineCap = 'round';
+    // dashed green line across the course (dark under-stroke so it reads on every theme)
+    g.setLineDash([18, 12]);
+    g.strokeStyle = th.flat ? 'rgba(0,0,0,0.45)' : CP_DARK; g.lineWidth = 8;
+    g.beginPath(); g.moveTo(IL + 40, c.y); g.lineTo(IR - 8, c.y); g.stroke();
+    g.strokeStyle = col; g.lineWidth = 4.5;
+    g.stroke();
+    g.setLineDash([]);
+    // small green flag at the left side
+    const fx = IL + 16;
+    g.strokeStyle = th.flat ? '#2b2b2b' : th.ink; g.lineWidth = 3.5;
+    g.beginPath(); g.moveTo(fx, c.y + 6); g.lineTo(fx, c.y - 46); g.stroke();
+    g.beginPath(); g.moveTo(fx, c.y - 46); g.quadraticCurveTo(fx + 15, c.y - 52, fx + 30, c.y - 42); g.lineTo(fx + 30, c.y - 24); g.quadraticCurveTo(fx + 15, c.y - 34, fx, c.y - 28); g.closePath();
+    g.fillStyle = col; g.fill();
+    g.lineWidth = th.flat ? 1.5 : 2.5; g.stroke();
+    if (!th.flat) { // a tiny tick on the flag
+      g.strokeStyle = '#ffffff'; g.lineWidth = 2.5;
+      g.beginPath(); g.moveTo(fx + 9, c.y - 37); g.lineTo(fx + 13, c.y - 32); g.lineTo(fx + 21, c.y - 42); g.stroke();
+    }
+    g.restore();
+  }
+}
+
 // ---- flat (Algodoo) static layer: solid gray blocks, green + red accents, thin outlines ----
 function flatSegColor(s, i, th) {
-  if (s.tag === 'pit' || s.tag === 'basin') return th.red;
+  // (pit pillars and the basin used to be red; red now means "respawn", so they stay neutral)
+  if (s.tag === 'pit' || s.tag === 'basin') return th.wallEdge;
   if (s.kind === 'funnel') return th.stripe;
   // the odd green ramp, like the videos (keyed on the top y, so both arms of a split match)
   if (s.kind === 'ramp' && Math.round(Math.min(s.y1, s.y2) / 37) % 4 === 1) return th.stripe;
@@ -1062,7 +1379,7 @@ function drawStaticFlat(g, tr, th, y0, y1) {
   for (const s of segs) if (!hidSeg(s) && segIn(s, y0, y1)) { g.moveTo(s.x1, s.y1); g.lineTo(s.x2, s.y2); }
   g.stroke();
   g.lineWidth = SR * 2;
-  for (const col of [th.wall, th.stripe, th.red]) {
+  for (const col of [th.wall, th.stripe, th.wallEdge]) {
     g.strokeStyle = col;
     g.beginPath();
     for (let i = 0; i < segs.length; i++) {
@@ -1073,6 +1390,8 @@ function drawStaticFlat(g, tr, th, y0, y1) {
     g.stroke();
   }
   drawBlocks(g, tr, th, y0, y1);
+  drawDangerSegs(g, tr, th, y0, y1);
+  drawZones(g, tr, th, y0, y1);
   // pegs: plain round circles
   const inY = (p) => p.kind !== 'bumper' && p.y + 30 > y0 && p.y - 30 < y1;
   g.fillStyle = th.ink;
@@ -1083,6 +1402,7 @@ function drawStaticFlat(g, tr, th, y0, y1) {
   g.beginPath();
   for (const p of tr.pegs) if (inY(p)) { g.moveTo(p.x + p.r, p.y); g.arc(p.x, p.y, p.r, 0, Math.PI * 2); }
   g.fill();
+  drawCheckpoints(g, tr, th, y0, y1);
   // finish: a solid red line across the chute
   const ch = tr.chute;
   if (ch && tr.finishY + 30 > y0 && tr.finishY - 200 < y1) {
@@ -1236,16 +1556,68 @@ function hubSprite(th) {
   });
 }
 
+// red pieces of a track (cached per track object; tracks are immutable once built)
+const dangerCache = new WeakMap();
+function dangerOf(tr) {
+  let d = dangerCache.get(tr);
+  if (!d) {
+    d = { segs: tr.segments.filter((s) => s.danger === true), spins: tr.spinners.filter((s) => s.danger === true), zones: tr.zones || [] };
+    d.any = d.segs.length + d.spins.length + d.zones.length > 0;
+    dangerCache.set(tr, d);
+  }
+  return d;
+}
+function redSpinnerSprite(th, len) {
+  const L = Math.round(len), key = `rs:${th.flat ? 1 : 0}:${L}`;
+  let s = sprites.get(key);
+  if (!s) {
+    const k = 3, pad = SPINNER_RADIUS + 5, w = L + 2 * pad, h = 2 * pad;
+    const cv = makeCanvas(w * k, h * k);
+    const g = cv.getContext('2d');
+    g.setTransform(k, 0, 0, k, pad * k, pad * k);
+    redBar(g, L, SPINNER_RADIUS, th.flat);
+    s = { cv, w, h, pad };
+    sprites.set(key, s);
+  }
+  return s;
+}
+// pulsing red glow around every visible red piece: a few low-alpha strokes, no shadowBlur (cheap on iPad)
+function drawDangerGlow(ctx, D, t, y0, y1) {
+  const pulse = 0.5 + 0.5 * Math.sin(t * 5.2);
+  ctx.save();
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  for (const [wid, a] of [[24, 0.06 + 0.1 * pulse], [11, 0.12 + 0.18 * pulse]]) {
+    const col = `rgba(255,42,42,${a.toFixed(3)})`;
+    ctx.strokeStyle = col;
+    ctx.beginPath();
+    let n = 0;
+    for (const s of D.segs) if (segIn(s, y0, y1)) { ctx.moveTo(s.x1, s.y1); ctx.lineTo(s.x2, s.y2); n++; }
+    for (const s of D.spins) {
+      const h = s.len / 2;
+      if (s.y + h < y0 || s.y - h > y1) continue;
+      const an = s.angle0 + s.speed * t, c = Math.cos(an) * h, sn = Math.sin(an) * h;
+      ctx.moveTo(s.x - c, s.y - sn); ctx.lineTo(s.x + c, s.y + sn); n++;
+    }
+    if (n) { ctx.lineWidth = SR * 2 + wid; ctx.stroke(); }
+    ctx.beginPath();
+    n = 0;
+    for (const z of D.zones) if (z.y + z.h + 30 > y0 && z.y - 30 < y1) { zonePath(ctx, z, 3); n++; }
+    if (n) { ctx.lineWidth = wid; ctx.stroke(); }
+  }
+  ctx.restore();
+}
+
 function drawDynamic(ctx, tr, th, t, y0, y1) {
   const sp = tr.spinners;
+  const D = dangerOf(tr);
   if (sp.length) {
     ctx.lineCap = 'round';
-    // batch strokes: outline, colour, highlight
+    // batch strokes: outline, colour, highlight (red spinners are drawn below, from a sprite)
     for (let pass = 0; pass < (th.flat ? 2 : 3); pass++) {
       ctx.beginPath();
       for (let i = 0; i < sp.length; i++) {
         const s = sp[i], h = s.len / 2;
-        if (s.y + h < y0 || s.y - h > y1) continue;
+        if (s.danger === true || s.y + h < y0 || s.y - h > y1) continue;
         const a = s.angle0 + s.speed * t, c = Math.cos(a), sn = Math.sin(a);
         let ox = 0, oy = 0;
         if (pass === 2) { ox = sn * 3.5; oy = -c * 3.5; if (oy > 0) { ox = -ox; oy = -oy; } }
@@ -1257,6 +1629,15 @@ function drawDynamic(ctx, tr, th, t, y0, y1) {
       else { ctx.strokeStyle = 'rgba(255,255,255,0.7)'; ctx.lineWidth = 3.5; }
       ctx.stroke();
     }
+    if (D.any) drawDangerGlow(ctx, D, t, y0, y1);
+    for (const s of D.spins) {
+      if (s.y + s.len / 2 < y0 || s.y - s.len / 2 > y1) continue;
+      const rs = redSpinnerSprite(th, s.len);
+      ctx.save();
+      ctx.translate(s.x, s.y); ctx.rotate(s.angle0 + s.speed * t);
+      ctx.drawImage(rs.cv, -s.len / 2 - rs.pad, -rs.pad, rs.w, rs.h);
+      ctx.restore();
+    }
     const hub = hubSprite(th);
     for (let i = 0; i < sp.length; i++) {
       const s = sp[i];
@@ -1264,6 +1645,7 @@ function drawDynamic(ctx, tr, th, t, y0, y1) {
       ctx.drawImage(hub.cv, s.x - hub.size, s.y - hub.size, hub.size * 2, hub.size * 2);
     }
   }
+  else if (D.any) drawDangerGlow(ctx, D, t, y0, y1);
   const pegs = tr.pegs;
   for (let i = 0; i < pegs.length; i++) {
     const p = pegs[i];

@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TR · red = respawn close-up</title>
+<style>
+  html, body { margin: 0; height: 100%; background: linear-gradient(#4fc3ff, #bfe9ff 70%, #e8f7ff); font: 800 14px system-ui, sans-serif; color: #1d2b53; }
+  #grid { display: grid; grid-template-columns: repeat(2, 1fr); grid-template-rows: repeat(2, 1fr); gap: 10px; padding: 10px; height: calc(100% - 20px); box-sizing: border-box; }
+  .cell { display: flex; flex-direction: column; gap: 4px; min-height: 0; }
+  canvas { flex: 1; width: 100%; min-height: 0; border: 3px solid #1d2b53; border-radius: 12px; }
+</style>
+</head>
+<body>
+<!-- One small course with every red piece next to the normal ones, drawn in all 4 themes.
+     ?t=<seconds> freezes the time (pulse + spinner angle) for screenshots. -->
+<div id="grid"></div>
+<script type="module">
+import { drawTrack, THEMES } from '../js/tracks.js';
+import { compileCustom } from '../js/custom.js';
+const q = new URLSearchParams(location.search);
+const doc = {
+  id: 'tr_demo', updated: 1, finishY: 1600, themeId: 'sky',
+  pieces: [
+    { type: 'ramp', x: 280, y: 440, len: 300, rot: 0.35 },
+    { type: 'redbar', x: 720, y: 440, len: 300, rot: -0.35 },
+    { type: 'peg', x: 470, y: 560, r: 16 }, { type: 'bumper', x: 560, y: 600, r: 26 },
+    { type: 'redpad', x: 250, y: 640, w: 150, h: 46 },
+    { type: 'redpad', x: 770, y: 650, w: 90, h: 34 },
+    { type: 'checkpoint', x: 500, y: 735 },
+    { type: 'spinner', x: 300, y: 920, len: 220, speed: 2, rot: 0.5 },
+    { type: 'redspinner', x: 700, y: 920, len: 220, speed: -2, rot: 2.1 },
+    { type: 'hole', x: 500, y: 1080, w: 90, h: 50 },
+  ],
+};
+const grid = document.getElementById('grid');
+const cells = ['sky', 'space', 'candy', 'algodoo'].map((id) => {
+  const el = document.createElement('div');
+  el.className = 'cell';
+  el.innerHTML = `<div>${THEMES[id].name}</div><canvas></canvas>`;
+  grid.appendChild(el);
+  return { id, cv: el.querySelector('canvas'), track: compileCustom({ ...doc, themeId: id }) };
+});
+const t0 = performance.now();
+function frame(now) {
+  const t = q.has('t') ? Number(q.get('t')) : (now - t0) / 1000;
+  const DPR = Math.min(2, devicePixelRatio || 1);
+  for (const c of cells) {
+    const W = c.cv.clientWidth, H = c.cv.clientHeight;
+    if (c.cv.width !== W * DPR) { c.cv.width = W * DPR; c.cv.height = H * DPR; }
+    const ctx = c.cv.getContext('2d');
+    ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, c.cv.width, c.cv.height);
+    if (c.id === 'space') { ctx.fillStyle = '#140a3a'; ctx.fillRect(0, 0, c.cv.width, c.cv.height); }
+    if (c.id === 'candy') { ctx.fillStyle = '#ffd6ec'; ctx.fillRect(0, 0, c.cv.width, c.cv.height); }
+    if (c.id === 'algodoo') { ctx.fillStyle = '#cfe8ff'; ctx.fillRect(0, 0, c.cv.width, c.cv.height); }
+    const s = W / 1000 * (Number(q.get("zoom")) || 1), y0 = Number(q.get("y")) || 360;
+    ctx.setTransform(DPR * s, 0, 0, DPR * s, 0, -y0 * DPR * s);
+    drawTrack(ctx, c.track, THEMES[c.id], t);
+  }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

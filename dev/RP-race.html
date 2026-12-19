@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>RP · red = respawn harness</title>
+<link rel="stylesheet" href="../css/fonts.css">
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; font-family: 'Nunito', ui-rounded, system-ui, sans-serif; }
+  body { background: linear-gradient(#4fc3ff, #bfe9ff); }
+  #sky { position: fixed; inset: 0; width: 100vw; height: 100dvh; z-index: 0; }
+  #race { position: fixed; inset: 0; width: 100vw; height: 100dvh; z-index: 1; touch-action: manipulation; }
+  #fx { position: fixed; inset: 0; z-index: 10; pointer-events: none; }
+  #hud { position: fixed; top: 8px; left: 8px; right: 8px; z-index: 5; display: flex; gap: 8px; align-items: flex-start; flex-wrap: wrap; font-weight: 800; color: #1d2b53; font-size: 13px; }
+  #hud button { font: inherit; padding: 6px 12px; border-radius: 12px; border: 3px solid #1d2b53; background: #ffd23f; }
+  #info { background: rgba(255,255,255,0.8); border-radius: 10px; padding: 4px 8px; white-space: pre; }
+  #stand { position: fixed; right: 8px; top: 70px; z-index: 5; background: rgba(255,255,255,0.8); border-radius: 10px; padding: 4px 8px; font-weight: 800; color: #1d2b53; font-size: 12px; white-space: pre; display: none; }
+  #result { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 6; background: rgba(255,255,255,0.94); border: 4px solid #1d2b53; border-radius: 18px; padding: 14px 18px; max-width: 86vw; max-height: 70vh; overflow: auto; font-weight: 800; color: #1d2b53; display: none; font-size: 14px; }
+  #result h2 { margin: 0 0 6px; font-size: 22px; }
+</style>
+</head>
+<body>
+<canvas id="sky"></canvas>
+<canvas id="race"></canvas>
+<div id="fx"></div>
+<div id="hud">
+  <button id="speed">1×</button>
+  <button id="pause">Pause</button>
+  <button id="next">New race</button>
+  <button id="standBtn">Standings</button>
+  <div id="info">loading…</div>
+</div>
+<div id="stand"></div>
+<div id="result"></div>
+<script type="module">
+// RP's red = respawn harness: the in-page test track (dev/RP-track.js: red bars, a red spinner, red pads,
+// 2 checkpoints with xs) raced by real Race / juice / fx / director.
+// Params: ?n=30 &hl=<marble index> &speed=1|2 &look=flags|colors &theme=sky &loop=1
+//   &shot=1  pause the first time a red pop and a "RESPAWN!" tag are both on screen (for screenshots)
+//   &real=1  race TR's generated tracks instead (with whatever red they have)
+import { Race } from '../js/race.js';
+import { RESPAWN, RESPAWN_CAP } from '../js/physics.js';
+import { DEFAULT_CONFIG } from '../js/config.js';
+import * as tracks from '../js/tracks.js';
+import * as looks from '../js/looks.js';
+import * as fx from '../js/fx.js';
+import { buildRedTrack } from './RP-track.js';
+
+const q = new URLSearchParams(location.search);
+const N = Number(q.get('n') || 30);
+const cfg = { ...DEFAULT_CONFIG, mode: 'solo', soloCount: N, look: q.get('look') || 'flags', theme: q.get('theme') || 'sky' };
+const $ = (id) => document.getElementById(id);
+const info = $('info'), result = $('result'), stand = $('stand');
+const SHOT = q.get('shot') === '1', LOOP = q.get('loop') === '1', REAL = q.get('real') === '1';
+
+try { const sky = await import('../js/sky.js'); sky.initSky($('sky')); sky.setSkyMood('day', 0); } catch (e) { console.warn('sky failed', e); }
+try { fx.initFx($('fx')); } catch (e) { console.warn('initFx failed', e); }
+document.addEventListener('pointerdown', () => { try { fx.sfx.unlock(); } catch (e) {} }, { once: true });
+try { await document.fonts.ready; await Promise.all([document.fonts.load("20px 'Lilita One'"), document.fonts.load("800 20px 'Nunito'")]); } catch (e) {}
+try { const f = await import('../js/flags.js'); if (f.loadCountryFlags) await f.loadCountryFlags(); } catch (e) {}
+
+let marbles = looks.makeMarbles(cfg);
+if (marbles.length > N) marbles = marbles.slice(0, N);
+const byId = new Map(marbles.map((m) => [m.id, m]));
+let race = null, speed = Number(q.get('speed') || 1), round = 0, log = [], zaps = [];
+const H = window.__harness = { get race() { return race; }, log, zaps, checks: [], shot: null };
+let fps = 0, frames = 0, fpsT = performance.now(), work = 0, workN = 0, workAvg = 0;
+(function tick(now) { frames++; if (now - fpsT > 1000) { fps = frames; frames = 0; fpsT = now; workAvg = workN ? work / workN : 0; work = 0; workN = 0; } requestAnimationFrame(tick); })(performance.now());
+
+function instrument(r) {
+  const orig = r._frame;
+  r._frame = (now) => { const t = performance.now(); orig(now); work += performance.now() - t; workN++; if (SHOT && !H.shot) shotCheck(r); };
+  const z = r._zapFx.bind(r);
+  r._zapFx = (x, y) => { zaps.push({ x, y, t: performance.now() }); if (zaps.length > 50) zaps.shift(); z(x, y); };
+}
+/** Pause when a fresh red pop and a young RESPAWN! tag are both on screen. */
+function shotCheck(r) {
+  const w = r.world, now = performance.now();
+  const onScr = (x, y) => y > r.viewTop + 60 && y < r.viewBottom - 30 && x > r.viewLeft + 20 && x < r.viewLeft + r.W / (r.base * r.zoom) - 20;
+  const visH = r.viewBottom - r.viewTop;
+  const pop = zaps.some((z) => now - z.t < 110 && onScr(z.x, z.y) && z.y > r.viewTop + visH * 0.18);
+  let tag = -1;
+  for (let i = 0; i < r.n; i++) if (r.tagT[i] > 0.12 && r.tagT[i] < 0.6 && onScr(w.x[i], w.y[i])) { tag = i; break; }
+  if (pop && tag >= 0) { H.shot = { tag, t: w.t }; r.pause(); $('pause').textContent = 'Resume'; $('hud').style.visibility = 'hidden'; }
+}
+
+function status() {
+  const r = race, w = r && r.world;
+  if (!w) return;
+  let rsp = 0, inv = 0, capHit = 0;
+  for (let i = 0; i < w.n; i++) { if (w.state[i] === RESPAWN) rsp++; if (w.invuln[i] > 0) inv++; if (w.respawns[i] >= RESPAWN_CAP) capHit++; }
+  info.textContent = `n ${N}  fps ${fps}  frame work ${workAvg.toFixed(1)}ms${r.paused ? '  PAUSED' : ''}\n` +
+    `round ${round}  sim ${(w.t - r.startT).toFixed(1)}s  finished ${r.order.length}  fallen ${r.fallen.length}  ` +
+    `respawns ${w.respawnCount}  mid-respawn ${rsp}  blinking ${inv}  at cap ${capHit}  toasts ${r.director.stats.rspToast}`;
+  if (stand.style.display === 'block') {
+    const s = r.standings();
+    stand.textContent = s.slice(0, 24).map((id, j) => {
+      const i = r.idx.get(id), st = w.state[i];
+      const tagS = st === RESPAWN ? ' [respawning]' : w.invuln[i] > 0 ? ' [blink]' : '';
+      return `${String(j + 1).padStart(2)}. ${byId.get(id).name}  ${['', 'fin', 'out', 'frz', 'rsp'][st]}  y ${Math.round(st === RESPAWN ? w.respawnY(i) : w.y[i])}  r${w.respawns[i]}${tagS}`;
+    }).join('\n');
+  }
+}
+setInterval(status, 250);
+
+/** The ranking must be: finishers in finish order, then racing by progress (RESPAWN = respawn point), then fallen. */
+function checkStandings(r) {
+  const w = r.world, s = r.standings();
+  const bad = [];
+  if (s.length !== r.n || new Set(s).size !== s.length) bad.push('length/dupes');
+  for (let j = 0; j < r.order.length; j++) if (s[j] !== r.order[j]) bad.push('finish prefix');
+  let prev = Infinity;
+  for (let j = r.order.length; j < s.length - r.fallen.length; j++) {
+    const i = r.idx.get(s[j]), p = w.state[i] === RESPAWN ? w.respawnY(i) : w.y[i];
+    if (p > prev + 1e-3) bad.push('progress order at ' + j);
+    prev = p;
+  }
+  if (bad.length) H.checks.push({ t: w.t, bad });
+}
+
+async function runRound() {
+  result.style.display = 'none';
+  if (race) race.destroy();
+  round++;
+  const track = REAL ? tracks.generateTrack({ seed: (Math.random() * 1e9) | 0, round, themeId: cfg.theme, aliveCount: N, prevSignature: '' }) : buildRedTrack(cfg.theme);
+  const theme = tracks.THEMES[cfg.theme] || tracks.THEMES.sky;
+  const hlIdx = q.has('hl') ? Number(q.get('hl')) : 0;
+  const doneP = new Promise((resolve) => {
+    race = new Race({
+      canvas: $('race'), track, theme, marbles,
+      highlight: { marbleId: marbles[hlIdx].id, teams: [] },
+      onEvent: (e) => { log.push({ round, t: race ? +(race.world.t - race.startT).toFixed(2) : 0, ...e }); if (e.type === 'done') resolve(e); },
+    });
+  });
+  race.setSpeed(speed);
+  instrument(race);
+  window.__race = race;
+  const myRace = race;
+  const chk = setInterval(() => { if (race === myRace && !race.doneEmitted) checkStandings(race); }, 100);
+  await new Promise((r) => setTimeout(r, 700));
+  if (myRace !== race) return;
+  race.start();
+  const done = await doneP;
+  clearInterval(chk);
+  const w = race.world, nm = (id) => byId.get(id).name;
+  const per = Array.from(w.respawns.slice(0, w.n));
+  result.innerHTML = `<h2>Race ${round} done</h2>` +
+    `sim ${(w.t - race.startT).toFixed(1)}s · respawns ${w.respawnCount} (max per marble ${Math.max(...per)} / cap ${RESPAWN_CAP})<br>` +
+    `order (${done.order.length}): ${done.order.slice(0, 10).map(nm).join(', ')}${done.order.length > 10 ? ' …' : ''}<br>` +
+    `last: ${done.order.length ? nm(done.order[done.order.length - 1]) + ' (respawned ' + w.respawns[race.idx.get(done.order[done.order.length - 1])] + '×)' : '—'}<br>` +
+    `fallen (${done.fallen.length}): ${done.fallen.map(nm).join(', ') || '—'}<br>` +
+    `unfinished (${done.unfinished.length}): ${done.unfinished.map(nm).join(', ') || '—'}<br>` +
+    `standings checks failed: ${H.checks.length}`;
+  result.style.display = 'block';
+  window.__lastDone = done;
+  if (LOOP) { await new Promise((r) => setTimeout(r, 2500)); runRound(); }
+}
+
+$('speed').onclick = () => { speed = speed === 1 ? 2 : 1; $('speed').textContent = speed + '×'; race && race.setSpeed(speed); };
+$('speed').textContent = speed + '×';
+$('next').onclick = () => { H.shot = null; runRound(); };
+window.addEventListener('keydown', (e) => { if (e.key === 'h') $('hud').style.visibility = $('hud').style.visibility === 'hidden' ? '' : 'hidden'; });
+$('standBtn').onclick = () => { stand.style.display = stand.style.display === 'block' ? 'none' : 'block'; };
+$('pause').onclick = () => { if (!race) return; if (race.paused) race.resume(); else race.pause(); $('pause').textContent = race.paused ? 'Resume' : 'Pause'; };
+runRound();
+</script>
+</body>
+</html>

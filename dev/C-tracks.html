@@ -117,6 +117,8 @@ function renderMini(i) {
     check.issues.slice(0, 3).map((x) => `<div class="bad">${x.type}: ${x.msg}</div>`).join('') +
     `<div>h ${track.height} · ${st.pegs}p ${st.bumpers}b ${st.spinners}s</div>` +
     `<div>pits ${st.pits} in ${st.pitRows} rows</div>` +
+    `<div style="color:#c1121f">red: ${st.redPads} pad · ${st.redBars} bar · ${st.redSpinners} spin</div>` +
+    `<div style="color:#137a2a">checkpoints ${st.checkpoints}</div>` +
     `<div>pit elims want ≈${bud.expected.toFixed(1)} (est ${(st.estCatch * c.alive).toFixed(1)})</div>` +
     `<div>${differs ? 'new layout ✔' : '<span class=bad>same as prev!</span>'}</div>` +
     `<div style="opacity:.6;word-break:break-all">${track.signature.split('|').map((p) => p[0]).join('')}</div>`;
@@ -158,7 +160,10 @@ function frame(now) {
     race.acc += dt;
     while (race.acc >= physics.STEP) {
       w.step(); race.acc -= physics.STEP;
-      for (let e = 0; e < w.evCount; e++) (w.evType[e] === physics.EV_FALL ? race.fell++ : race.finished++);
+      for (let e = 0; e < w.evCount; e++) {
+        const ty = w.evType[e];
+        if (ty === physics.EV_FALL) race.fell++; else if (ty === physics.EV_FINISH) race.finished++; else if (ty === physics.EV_RESPAWN) race.resp = (race.resp || 0) + 1;
+      }
       w.evCount = 0;
     }
     simT = w.t;
@@ -168,7 +173,7 @@ function frame(now) {
     ys.sort((a, b) => b - a);
     const target = ys.length ? ys[Math.floor(ys.length * 0.3)] - viewH * 0.45 : track.height - viewH;
     camY += (target - camY) * Math.min(1, dt * 3);
-    dinfo.innerHTML = `t ${simT.toFixed(1)}s · finished ${race.finished}/${race.n} · fell into pits <b>${race.fell}</b> (want ≈${pitBudget(c.alive, slots[sel].minElims).expected.toFixed(1)})`;
+    dinfo.innerHTML = `t ${simT.toFixed(1)}s · finished ${race.finished}/${race.n} · fell into pits <b>${race.fell}</b> · respawns <b style="color:#c1121f">${race.resp || 0}</b> (want ≈${pitBudget(c.alive, slots[sel].minElims).expected.toFixed(1)})`;
   } else {
     simT += dt;
     if (params.has('cam')) camY = Number(params.get('cam')); else camY += dt * 260;
@@ -192,7 +197,8 @@ function drawMarbles(ctx, r) {
   const { w, infos } = r;
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.font = '17px system-ui';
   for (let i = 0; i < r.n; i++) {
-    if (w.state[i] === physics.GONE) continue;
+    if (w.state[i] === physics.GONE || w.state[i] === physics.RESPAWN) continue;
+    if (w.invuln && w.invuln[i] > 0 && Math.floor(w.t * 14) % 2) continue; // respawn blink
     const x = w.x[i], y = w.y[i], m = infos[i];
     ctx.fillStyle = '#1d2b53'; ctx.beginPath(); ctx.arc(x, y, MARBLE_RADIUS + 2, 0, 7); ctx.fill();
     ctx.fillStyle = m.color; ctx.beginPath(); ctx.arc(x, y, MARBLE_RADIUS, 0, 7); ctx.fill();
@@ -234,6 +240,9 @@ function drawDebug(ctx, track) {
   ctx.strokeStyle = 'rgba(255,0,0,.9)'; for (const p of track.pits) ctx.strokeRect(p.x, p.y, p.w, p.h);
   ctx.strokeStyle = 'rgba(0,0,255,.9)'; const b = track.basin; ctx.strokeRect(b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0);
   ctx.strokeStyle = 'magenta'; ctx.beginPath(); ctx.moveTo(0, track.finishY); ctx.lineTo(1000, track.finishY); ctx.stroke();
+  // red pads + checkpoint drop spots
+  ctx.strokeStyle = 'rgba(255,0,0,.9)'; for (const z of track.zones || []) ctx.strokeRect(z.x, z.y, z.w, z.h);
+  for (const c of track.checkpoints || []) for (const x of c.xs) { ctx.strokeStyle = '#137a2a'; ctx.beginPath(); ctx.arc(x, c.y + 30, MARBLE_RADIUS, 0, 7); ctx.stroke(); }
   for (const is of slots[sel].check.issues) { ctx.strokeStyle = 'red'; ctx.beginPath(); ctx.arc(is.x, is.y, 30, 0, 7); ctx.stroke(); }
 }
 

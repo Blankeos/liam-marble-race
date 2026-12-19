@@ -954,8 +954,16 @@ const SOUNDS = {
     noise(t, 1.0, 0.05, 'bandpass', 1200, 1400, 2);
   },
   boom(t) { tone('sine', 110, 35, t, 0.5, 0.4); noise(t, 0.6, 0.14, 'lowpass', 3000, 200, 0.6); },
+  // red = respawn: short electric zap (~0.2 s). Buzzy detuned saws diving fast in pitch + a crackle of noise.
+  zap(t) {
+    tone('sawtooth', 1900, 150, t, 0.2, 0.13, 0.003);
+    tone('sawtooth', 1960, 160, t, 0.18, 0.09, 0.003);   // detune beat = the buzz
+    tone('square', 3200, 420, t, 0.09, 0.05, 0.002);
+    noise(t, 0.16, 0.2, 'bandpass', 6500, 1500, 2.2);
+    for (let k = 0; k < 4; k++) noise(t + 0.02 + k * 0.042 + Math.random() * 0.012, 0.022, 0.2 - k * 0.035, 'highpass', 2600, 2600, 0.8);
+  },
 };
-const MIN_GAP = { bounce: 0.035, swoosh: 0.08, boom: 0.06, pop: 0.03, fall: 0.05 };
+const MIN_GAP = { bounce: 0.035, swoosh: 0.08, boom: 0.06, pop: 0.03, fall: 0.05, zap: 0.05 };
 
 export const sfx = {
   unlock() {

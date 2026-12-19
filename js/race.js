@@ -1,13 +1,13 @@
 // Race: simulation loop + canvas render + camera (owner: A).
 // The camera during the race is js/director.js (scoring, look-ahead, damping, replay/toast/arrows);
 // eliminate() pans and focusWinner() stay here and take over the camera while they run.
-import { World, STEP, ACTIVE, FINISHED, GONE, FROZEN, EV_FINISH, EV_FALL, HIT_BUMPER, HIT_MARBLE } from './physics.js';
+import { World, STEP, ACTIVE, FINISHED, GONE, FROZEN, RESPAWN, EV_FINISH, EV_FALL, EV_RESPAWN, EV_RESPAWNED, HIT_BUMPER, HIT_MARBLE } from './physics.js';
 import { drawTrack } from './tracks.js';
 import { Juice } from './juice.js';
 import { sfx } from './fx.js';
 import * as FX from './fx.js';
 import { MARBLE_RADIUS, WORLD_WIDTH, SEG_RADIUS } from './config.js';
-import { Director, EVK_FINISH, EVK_FALL } from './director.js';
+import { Director, EVK_FINISH, EVK_FALL, EVK_RESPAWN } from './director.js';
 
 const TIMEOUT = 60;          // sim seconds before the race is called
 const FALL_TIME = 0.7;       // sim seconds of shrink/fade before the pop
@@ -17,6 +17,10 @@ const GATE_OPEN_TIME = 0.32;  // seconds for the gate halves to swing away
 const GATE_BAR = 24;          // drawn bar height (world units); its top face is the collision surface
 const PRESETTLE_STEPS = 50;   // physics steps run in the constructor so marbles already rest on the gate
 const GATE_INK = '#1d2b53', GATE_YELLOW = '#ffd23f';
+// red = respawn
+const ZAP_RED = '#ff2a2a';
+const TAG_LIFE = 1.0;         // real s the "RESPAWN!" tag floats next to a respawned marble
+const BLINK_HZ = 10;          // invulnerable blink (alpha flicker), in sim time
 
 const noop = () => {};
 
@@ -100,6 +104,9 @@ export class Race {
     this.fx = new Float32Array(n); this.fy = new Float32Array(n);
     this.fvx = new Float32Array(n); this.fvy = new Float32Array(n);
     this.lastImpact = new Float32Array(n).fill(-1);
+    this.tagT = new Float32Array(n).fill(-1);      // "RESPAWN!" tag age (real s), -1 = none
+    this._prog = new Float32Array(Math.max(1, n)); // standings scratch: progress (y) per marble
+    this._tag = null;                              // RESPAWN! sprite (built lazily per dpr)
 
     const hlt = highlight || { marbleId: null, teams: [] };
     const teams = hlt.teams || [];
@@ -212,13 +219,16 @@ export class Race {
       for (let j = 0; j < u.length; j++) out[k++] = u[j];
     } else {
       // unfinished: insertion sort by y (furthest down first) into the scratch index array
+      // (a marble waiting to respawn ranks by where it will reappear, so it doesn't jump around twice)
       let m = 0;
+      const prog = this._prog;
       for (let i = 0; i < n; i++) {
         const st = w.state[i];
-        if ((st !== ACTIVE && st !== FROZEN) || this.vis[i] !== 0) continue;
-        const yi = y[i];
+        if ((st !== ACTIVE && st !== FROZEN && st !== RESPAWN) || this.vis[i] !== 0) continue;
+        const yi = st === RESPAWN ? w.respawnY(i) : y[i];
+        prog[i] = yi;
         let p = m++;
-        while (p > 0 && y[idx[p - 1]] < yi) { idx[p] = idx[p - 1]; p--; }
+        while (p > 0 && prog[idx[p - 1]] < yi) { idx[p] = idx[p - 1]; p--; }
         idx[p] = i;
       }
       for (let j = 0; j < m; j++) out[k++] = this.infos[idx[j]].id;
@@ -261,7 +271,7 @@ export class Race {
     return new Promise((resolve) => {
       if (this.destroyed) { resolve(); return; }
       const i = this.idx.get(id);
-      if (i === undefined || this.vis[i] !== 0 || this.world.state[i] === GONE) { resolve(); return; }
+      if (i === undefined || this.vis[i] !== 0 || this.world.state[i] === GONE || this.world.state[i] === RESPAWN) { resolve(); return; }
       const o = opts || {};
       const big = !!o.big, rm = prefersReduced();
       let zoom = o.zoom != null && isFinite(o.zoom) ? +o.zoom : 2.2;
@@ -479,9 +489,14 @@ export class Race {
       try { HITS.frame(this.running && !this.doneEmitted); } catch (e) { this._hitsFail(e); }
     }
     this._updateFalls(sdt);
+    this._updateTags(dt);
     this.juice.update(dt * this.timeScale * (this.speed > 1 ? 1.3 : 1));
     this._updateElim(dt * this.speed);
     if (this._focus) this._updateFocus(dt);
+    if (this._beat && !this._beat.finished && this.world.state[this._beat.i] === RESPAWN) {
+      // the leader touched red on its way to the line: drop the beat (the speed eases back) and let the next leader have it
+      this._beat = null; this._beatUsed = false; warp(0);
+    }
     if (this._beat) {
       const b = this._beat, mid = BEAT_DOWN + BEAT_HOLD * 0.5;
       // stay at the slowest point until the marble actually crosses (so the crossing is in slow-mo)
@@ -536,6 +551,16 @@ export class Race {
           this.director.onEvent(EVK_FALL, i, 0);
           this._emit({ type: 'fall', id: info.id });
         }
+      } else if (w.evType[e] === EV_RESPAWN) {
+        // touched red: small red flash pop + zap, the marble hides until it reappears
+        this.tagT[i] = -1;
+        this._zapFx(w.x[i], w.y[i]);
+        try { sfx.play('zap'); } catch (err) { /* audio optional */ }
+      } else if (w.evType[e] === EV_RESPAWNED) {
+        // teleported: no interpolation smear from the old spot, then blink + "RESPAWN!" tag
+        this._pvX[i] = w.x[i]; this._pvY[i] = w.y[i]; this._pvR[i] = w.rot[i];
+        this.tagT[i] = 0;
+        if (!this.doneEmitted) this.director.onEvent(EVK_RESPAWN, i, 0);
       }
       if (this.destroyed) return;
     }
@@ -578,9 +603,16 @@ export class Race {
     const w = this.world;
     this.doneEmitted = true;
     const left = [];
-    for (let i = 0; i < this.n; i++) if (w.state[i] === ACTIVE) left.push(i);
-    left.sort((a, b) => w.y[b] - w.y[a]);
-    const unfinished = left.map((i) => { w.freeze(i); return this.infos[i].id; });
+    // still racing = ACTIVE, or waiting to respawn (ranked by its respawn point's progress)
+    for (let i = 0; i < this.n; i++) if (w.state[i] === ACTIVE || w.state[i] === RESPAWN) left.push(i);
+    const prog = (i) => (w.state[i] === RESPAWN ? w.respawnY(i) : w.y[i]);
+    left.sort((a, b) => prog(b) - prog(a));
+    const unfinished = left.map((i) => {
+      w.freeze(i);   // a respawning marble is put at its respawn point
+      this._pvX[i] = w.x[i]; this._pvY[i] = w.y[i]; this._pvR[i] = w.rot[i];
+      this.tagT[i] = -1;
+      return this.infos[i].id;
+    });
     this._unfinished = unfinished;
     this._emit({ type: 'done', order: this.order.slice(), fallen: this.fallen.slice(), unfinished: unfinished.slice() });
   }
@@ -601,6 +633,92 @@ export class Race {
         sfx.play('pop');
       }
     }
+  }
+
+  // ---------- red = respawn ----------
+  /** Small red flash pop where a marble touched red (smaller than the elimination pop when juice allows). */
+  _zapFx(x, y) {
+    const j = this.juice;
+    try {
+      if (typeof j._flash === 'function' && typeof j._ring === 'function' && typeof j._glow === 'function') {
+        j.impact(x, y, 0.95, ZAP_RED);                 // sparks + red chips + white flash
+        j._flash(x, y, 70, 0.28, j._glow(ZAP_RED));     // red bloom
+        j._ring(x, y, 8, 64, 0.32, 6, ZAP_RED);         // small red shockwave
+        j._ring(x, y, 6, 40, 0.24, 4, '#ffffff', 0.04);
+      } else j.pop(x, y, ZAP_RED);
+    } catch (e) { try { j.pop(x, y, ZAP_RED); } catch (e2) { /* ignore */ } }
+  }
+
+  _updateTags(dt) {
+    const tg = this.tagT;
+    for (let i = 0; i < this.n; i++) {
+      if (tg[i] < 0) continue;
+      tg[i] += dt;
+      if (tg[i] >= TAG_LIFE || this.world.state[i] !== ACTIVE) tg[i] = -1;
+    }
+  }
+
+  /** The "RESPAWN!" pill (Lilita One, red with an ink outline), pre-rendered once per dpr. */
+  _tagSprite() {
+    const dpr = this.dpr || 1;
+    if (this._tag && this._tag.dpr === dpr) return this._tag;
+    if (typeof document === 'undefined') return null;
+    const fs = Math.round(15 * dpr);
+    const font = `${fs}px 'Lilita One', 'Arial Rounded MT Bold', system-ui, sans-serif`;
+    try {   // Lilita One not in yet: draw with the fallback now, rebuild once it has loaded
+      const fonts = document.fonts;
+      if (fonts && fonts.check && !fonts.check(font) && !this._tagWait) {
+        this._tagWait = true;
+        fonts.load(font).then(() => { this._tag = null; }, () => {});
+      }
+    } catch (e) { /* ignore */ }
+    const c = document.createElement('canvas');
+    const g = c.getContext('2d');
+    g.font = font;
+    const tw = Math.ceil(g.measureText('RESPAWN!').width || fs * 5);
+    const bw = Math.max(2, Math.round(2.5 * dpr)), padX = Math.round(fs * 0.55), sh = Math.round(3 * dpr);
+    const h = Math.round(fs * 1.45), W = tw + padX * 2 + bw * 2, H = h + bw * 2 + sh;
+    c.width = W; c.height = H;
+    g.clearRect(0, 0, W, H);
+    const rr = (x, y, w2, h2, r) => { g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w2, y, x + w2, y + h2, r); g.arcTo(x + w2, y + h2, x, y + h2, r); g.arcTo(x, y + h2, x, y, r); g.arcTo(x, y, x + w2, y, r); g.closePath(); };
+    const rad = h / 2;
+    g.fillStyle = '#8a0d0d'; rr(bw, bw + sh, W - bw * 2, h, rad); g.fill();          // bevel
+    g.fillStyle = ZAP_RED; rr(bw, bw, W - bw * 2, h, rad); g.fill();
+    g.fillStyle = 'rgba(255,255,255,0.28)'; rr(bw + h * 0.25, bw + h * 0.12, W - bw * 2 - h * 0.5, h * 0.3, h * 0.15); g.fill();
+    g.lineWidth = bw; g.strokeStyle = GATE_INK; rr(bw, bw, W - bw * 2, h + sh, rad); g.stroke();
+    g.font = font; g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineJoin = 'round';
+    const tx = W / 2, ty = bw + h / 2 + fs * 0.06;
+    g.lineWidth = Math.max(3, fs * 0.22); g.strokeStyle = GATE_INK; g.strokeText('RESPAWN!', tx, ty);
+    g.fillStyle = '#ffffff'; g.fillText('RESPAWN!', tx, ty);
+    this._tag = { img: c, w: W, h: H, dpr };
+    return this._tag;
+  }
+
+  _drawTags(ctx, S, ox, oy) {
+    const tg = this.tagT, w = this.world;
+    let any = false;
+    for (let i = 0; i < this.n; i++) if (tg[i] >= 0) { any = true; break; }
+    if (!any) return;
+    const t = this._tagSprite();
+    if (!t) return;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    const dpr = this.dpr || 1, cw = this.canvas.width;
+    for (let i = 0; i < this.n; i++) {
+      const a = tg[i];
+      if (a < 0 || w.state[i] !== ACTIVE) continue;
+      const y = w.y[i];
+      if (y < this.viewTop - 60 || y > this.viewBottom + 60) continue;
+      const px = w.x[i] * S + ox, py = y * S + oy, pr = w.r[i] * S;
+      const pin = clamp01(a / 0.18), pout = clamp01((TAG_LIFE - a) / 0.25);
+      const sc = 0.6 + 0.4 * easeOutBack(pin);
+      const tw = t.w * sc, th = t.h * sc;
+      let lx = px - tw / 2;
+      if (lx < 6 * dpr) lx = 6 * dpr; else if (lx + tw > cw - 6 * dpr) lx = cw - 6 * dpr - tw;
+      const ly = py - pr - 8 * dpr - th - a * 14 * dpr;   // floats up a little
+      ctx.globalAlpha = Math.min(pin * 2, pout);
+      ctx.drawImage(t.img, lx, ly, tw, th);
+    }
+    ctx.globalAlpha = 1;
   }
 
   // ---------- eliminations ----------
@@ -804,6 +922,7 @@ export class Race {
 
   _focusCamera(dt) {
     const f = this._focus, w = this.world, i = f.i;
+    if (w.state[i] === RESPAWN) return;   // never chase a marble mid-respawn (hold the view)
     const tx = this.vis[i] === 1 ? this.fx[i] : w.x[i];
     const ty = this.vis[i] === 1 ? this.fy[i] : w.y[i];
     let tz = f.zoom;
@@ -991,10 +1110,13 @@ export class Race {
           s.x = this.fx[i]; s.y = this.fy[i]; s.vx = 0; s.vy = 0;
           s.scale = 1 - 0.7 * p; s.alpha = 1 - p * p;
         } else {
-          if (w.state[i] === GONE) continue;
+          const st = w.state[i];
+          if (st === GONE || st === RESPAWN) continue;
           s.x = w.x[i]; s.y = w.y[i]; s.vx = w.vx[i]; s.vy = w.vy[i];
           s.scale = 1; s.alpha = 1;
-          if (w.state[i] === FROZEN) { s.vx = 0; s.vy = 0; }
+          if (st === FROZEN) { s.vx = 0; s.vy = 0; }
+          // just respawned: blink (alpha flicker) while invulnerable
+          else if (st === ACTIVE && w.invuln[i] > 0 && ((w.invuln[i] * BLINK_HZ * 2) | 0) % 2 === 1) s.alpha = 0.28;
         }
         if (s.y < top || s.y > bot) continue;
         s.r = w.r[i]; s.rot = w.rot[i]; s.highlighted = pass === 1;
@@ -1003,6 +1125,7 @@ export class Race {
     }
     ctx.globalAlpha = 1;
     this.juice.drawEffects(ctx);
+    this._drawTags(ctx, S, ox, oy);
     if (this._focus) this._drawFocus(ctx, S, ox, oy);
     else if (this._beat) this._drawBeat(ctx, S, ox, oy);
     this.director.draw(ctx);

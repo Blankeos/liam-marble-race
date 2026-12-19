@@ -146,16 +146,26 @@
 .ed-back { min-height: 48px; }
 .testing .ed-pal, .testing .ed-tools, .testing .ed-name, .testing .ed-test, .testing .ed-race { opacity: .45; pointer-events: none; filter: saturate(.6); }
 
-/* ---------- palette ---------- */
+/* ---------- palette ----------
+   three groups: pieces | red pieces (hazard-striped backdrop) | markers (checkpoint + finish).
+   Tablet portrait: they wrap onto two centred rows; phones: one row that scrolls sideways;
+   landscape: a scrolling column of 2-wide grids. */
 .ed-pal {
   grid-area: pal;
-  display: flex; gap: 10px; justify-content: center; align-items: flex-end;
-  overflow-x: auto; overflow-y: visible;
+  display: flex; flex-wrap: wrap; gap: 12px 16px; justify-content: center; align-items: center;
+  overflow-x: auto; overflow-y: hidden;
   padding: 10px 4px 8px;
   scrollbar-width: none;
   touch-action: pan-x;
 }
 .ed-pal::-webkit-scrollbar { display: none; }
+.ed-grp { flex: 0 0 auto; display: flex; gap: 10px; align-items: center; }
+.ed-grp-red {
+  padding: 5px 6px 9px; margin: -5px 0 -9px;
+  border-radius: 28px;
+  background: repeating-linear-gradient(-45deg, rgba(255,59,48,.30) 0 9px, rgba(255,59,48,.14) 9px 18px);
+  box-shadow: inset 0 0 0 3px rgba(179,22,27,.45);
+}
 .ed-tile {
   --tc: var(--blue);
   flex: 0 0 auto;
@@ -172,6 +182,13 @@
 .ed-tile .ed-tile-ic { font-size: 34px; color: var(--tc); }
 .ed-tile .ed-tile-ic svg path { stroke: var(--ink); stroke-width: 16px; paint-order: stroke fill; stroke-linejoin: round; }
 .ed-tile.pressed { transform: translateY(5px); box-shadow: 0 1px 0 #8fb0c8; }
+.ed-tile-lbl { max-width: 100%; padding: 0 4px; text-align: center; white-space: normal; overflow-wrap: normal; hyphens: manual; }
+/* red = respawn pieces: red-tinted tile, red icon, red bevel (same width + radius as the face) */
+.ed-tile.ed-tile-red { background-color: #ffbab3; box-shadow: 0 6px 0 #d9463d; color: #7a0c10; }
+.ed-tile.ed-tile-red.pressed { box-shadow: 0 1px 0 #d9463d; }
+/* checkpoint: green */
+.ed-tile.ed-tile-cp { background-color: #cdf5c2; box-shadow: 0 6px 0 #4fae3a; color: #0f4d1d; }
+.ed-tile.ed-tile-cp.pressed { box-shadow: 0 1px 0 #4fae3a; }
 .ed-tile.on {
   background-color: var(--sun);
   box-shadow: 0 6px 0 #c99a00;
@@ -272,9 +289,11 @@ button.ed-card-track.pressed, button.ed-card-track:active { transform: translate
   .btn-icon.ed-tool { width: 46px; height: 46px; border-radius: 16px; }
   .btn-icon.ed-tool .ic { font-size: 23px; }
   .ed-tools { gap: 6px; padding-bottom: 6px; }
-  .ed-pal { justify-content: flex-start; gap: 8px; padding-top: 12px; }
+  .ed-pal { flex-wrap: nowrap; justify-content: flex-start; gap: 12px; padding-top: 12px; }
+  .ed-grp { gap: 8px; }
   .ed-tile { width: 64px; height: 64px; border-radius: 18px; font-size: 12px; }
   .ed-tile .ed-tile-ic { font-size: 28px; }
+  .ed-tile-red .ed-tile-ic, .ed-tile-cp .ed-tile-ic { font-size: 24px; }
   .ed-hint { font-size: 14px; padding: 6px 12px; }
   .btn-icon.ed-mini-btn { width: 46px; height: 46px; }
   .ed-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
@@ -291,10 +310,11 @@ button.ed-card-track.pressed, button.ed-card-track:active { transform: translate
   .ed-go { grid-area: auto; grid-row: 1; grid-column: 2 / 4; justify-self: end; }
   .ed-name { max-width: min(360px, calc(100vw - var(--corner-w, 112px) - 440px)); }
   .ed-pal {
-    display: grid; grid-template-columns: repeat(2, 78px); grid-auto-rows: 78px;
-    align-content: start; justify-content: start;
-    gap: 12px; overflow-y: auto; overflow-x: visible; padding: 8px 6px 10px; touch-action: pan-y;
+    flex-direction: column; flex-wrap: nowrap; justify-content: flex-start; align-items: center;
+    gap: 14px; overflow-y: auto; overflow-x: hidden; padding: 8px 6px 10px; touch-action: pan-y;
   }
+  .ed-grp { display: grid; grid-template-columns: repeat(2, 78px); grid-auto-rows: 78px; gap: 12px; }
+  .ed-grp-red { margin: 0 -6px; }
   .ed-tools {
     flex-direction: column; overflow-y: auto; overflow-x: hidden; padding: 2px 2px 8px; touch-action: pan-y;
   }
@@ -305,9 +325,11 @@ button.ed-card-track.pressed, button.ed-card-track:active { transform: translate
   .ed-name, .btn-icon.ed-exit { height: 48px; }
   .btn-icon.ed-exit { width: 48px; }
   .ed-go .btn { min-height: 48px; font-size: 19px; }
-  .ed-pal { grid-template-columns: repeat(2, 60px); grid-auto-rows: 60px; gap: 8px; }
+  .ed-pal { gap: 10px; }
+  .ed-grp { grid-template-columns: repeat(2, 60px); grid-auto-rows: 60px; gap: 8px; }
   .ed-tile { width: 60px; height: 60px; border-radius: 16px; font-size: 11px; }
   .ed-tile .ed-tile-ic { font-size: 26px; }
+  .ed-tile-red .ed-tile-ic, .ed-tile-cp .ed-tile-ic { font-size: 21px; }
   .ed-tools { display: grid; grid-template-columns: repeat(2, 46px); grid-auto-rows: 46px; gap: 6px; align-content: start; }
   .btn-icon.ed-tool { width: 46px; height: 46px; border-radius: 15px; }
   .btn-icon.ed-tool .ic { font-size: 22px; }

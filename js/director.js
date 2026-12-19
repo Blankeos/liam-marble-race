@@ -10,7 +10,7 @@
 // picture-in-picture instant replay (from a ring buffer of positions) for anything that still happened
 // off-camera, and edge arrows to the leader (gold) and to the player's highlighted marbles.
 // No per-frame allocations: typed arrays + a few lazily built sprite canvases.
-import { ACTIVE, FINISHED, GONE } from './physics.js';
+import { ACTIVE, FINISHED, GONE, RESPAWN } from './physics.js';
 import { drawTrack } from './tracks.js';
 import { Juice } from './juice.js';
 import { MARBLE_RADIUS, WORLD_WIDTH } from './config.js';
@@ -38,8 +38,11 @@ const PAD = 110;              // world units of room around a framed marble
 const FIN_ABOVE = 520, FIN_BELOW = 170;   // finish framing: the chute above the line and the basin below
 const SPOT_TIME = 0.55;       // linger on a finish/fall the camera just showed
 
-const K_LEADER = 0, K_FINISH = 1, K_PIT = 2, K_LAST = 3, K_HL = 4, K_PACK = 5, K_SPOT = 6, K_ZONE = 7, NK = 8;
-export const EVK_FINISH = 1, EVK_FALL = 2;
+const K_LEADER = 0, K_FINISH = 1, K_PIT = 2, K_LAST = 3, K_HL = 4, K_PACK = 5, K_SPOT = 6, K_ZONE = 7, K_RSP = 8, NK = 9;
+export const EVK_FINISH = 1, EVK_FALL = 2, EVK_RESPAWN = 3;
+// red = respawn: a marble that just reappeared is (mildly) interesting; the player's marble much more
+const RSP_WIN = 1.3;          // real s a respawn stays a candidate
+const RSP_BASE = 1.0, RSP_HL = 2.4, RSP_FRESH = 0.7;
 
 // ---- history + replay ----
 const HIST_HZ = 30, HN = 64;  // ~2.1 s of positions for every marble
@@ -52,7 +55,7 @@ const PIP_WORLD = 360;        // world units across the PiP
 // ---- toasts / arrows ----
 const NTOAST = 4, TOAST_LIFE = 2.6, TOAST_IN = 0.28, TOAST_OUT = 0.3;
 const MAX_ARROWS = 5;
-const INK = '#1d2b53', GOLD = '#ffd23f', PINK = '#ff4f9a';
+const INK = '#1d2b53', GOLD = '#ffd23f', PINK = '#ff4f9a', RED = '#ff2a2a';
 const DISPLAY = "'Lilita One', 'Arial Rounded MT Bold', ui-rounded, system-ui, sans-serif";
 const UI = "'Nunito', ui-rounded, 'Arial Rounded MT Bold', system-ui, sans-serif";
 const SKY = { day: ['#4fc3ff', '#bfe9ff'], night: ['#0d1238', '#34306e'], candy: ['#ff9fd2', '#ffe3f3'] };
@@ -113,6 +116,7 @@ export class Director {
     this.cIdx = new Int32Array(NK);
     this.cur = -1; this.curIdx = -1; this.since = -1e9;
     this.spotX = 0; this.spotY = 0; this.spotUntil = -1; this.spotFin = false; this.spotH = 0;
+    this.rspI = -1; this.rspT = -1e9; this.rspHl = false;   // latest respawn (marble, clock, highlighted?)
 
     // framing box + target view (for "is it already framed?")
     this.bx0 = 0; this.by0 = 0; this.bx1 = 0; this.by1 = 0; this.bpx = 0; this.bpy = 0;
@@ -162,7 +166,7 @@ export class Director {
     this.placed = new Float32Array(MAX_ARROWS * 2);
     this.arrowCount = 0;
 
-    this.stats = { finOn: 0, finOff: 0, fallOn: 0, fallOff: 0, replays: 0, replayDrop: 0, whips: 0, cuts: 0, switches: 0, p1On: 0, p1Off: 0, travel: 0 };
+    this.stats = { rsp: 0, rspToast: 0, finOn: 0, finOff: 0, fallOn: 0, fallOff: 0, replays: 0, replayDrop: 0, whips: 0, cuts: 0, switches: 0, p1On: 0, p1Off: 0, travel: 0 };
   }
 
   destroy() {
@@ -332,6 +336,12 @@ export class Director {
       case K_HL: return this.hlPick >= 0 ? (r.hlIdx >= 0 ? 1.5 : 1.2) : -1;
       case K_PACK: return nr >= 4 ? 1.1 + (this.fin === 0 ? 0.4 : 0) : -1;
       case K_SPOT: return this.clock < this.spotUntil ? 2.3 : -1;
+      case K_RSP: {
+        if (!this._isRacing(i)) return -1;
+        const age = this.clock - this.rspT;
+        if (age > RSP_WIN) return -1;
+        return (r.hl[i] === 1 ? RSP_HL : RSP_BASE) + RSP_FRESH * (1 - age / RSP_WIN);
+      }
       case K_ZONE: {
         if (i < 0) return -1;
         const t = this.zoneT[i];
@@ -366,6 +376,7 @@ export class Director {
     const np = (r.track.pits || []).length;
     for (let q = 0; q < np; q++) if (this.zoneT[q] < zt) { zt = this.zoneT[q]; zq = q; }
     ci[K_ZONE] = zq;
+    ci[K_RSP] = this.clock - this.rspT <= RSP_WIN ? this.rspI : -1;
     for (let k = 0; k < NK; k++) cs[k] = this._score(k, ci[k]);
   }
 
@@ -433,7 +444,7 @@ export class Director {
         break;
       }
       case K_LAST: { const k3 = Math.min(3, nr); for (let q = nr - 1; q >= nr - k3; q--) this._marble(ord[q], false); break; }
-      case K_HL: this._marble(i, true); break;
+      case K_HL: case K_RSP: this._marble(i, true); break;
       case K_PACK: {
         const a = ord[Math.floor(nr * 0.3)], b = ord[Math.min(nr - 1, Math.floor(nr * 0.7))];
         this._pt(w.x[b], w.y[b] - 60); this._pt(w.x[a], w.y[a] + 60); break;
@@ -545,6 +556,7 @@ export class Director {
         if (this.cur !== K_ZONE && ci[K_ZONE] >= 0 && cs[K_ZONE] >= 0) this._tryAdd(K_ZONE, ci[K_ZONE], maxH);
       }
       if (this.cur !== K_HL && ci[K_HL] >= 0) this._tryAdd(K_HL, ci[K_HL], maxH);
+      if (this.cur !== K_RSP && ci[K_RSP] >= 0 && cs[K_RSP] >= 0 && r.hl[ci[K_RSP]] === 1) this._tryAdd(K_RSP, ci[K_RSP], maxH);
       if (this.cur !== K_LEADER && this.lookAhead) this._tryAdd(K_LEADER, -1, maxH);
       if (this.cur !== K_PACK && cs[K_PACK] >= 0) this._tryAdd(K_PACK, ci[K_PACK], maxH);
       let bh = this.by1 - this.by0;
@@ -637,6 +649,7 @@ export class Director {
   /** A marble finished (kind EVK_FINISH, place) or fell into a pit (EVK_FALL), called from the sim step. */
   onEvent(kind, i, place) {
     const r = this.race, w = r.world;
+    if (kind === EVK_RESPAWN) { this._onRespawn(i); return; }
     if (!r.W) return;
     const x = w.x[i], y = kind === EVK_FINISH ? r.track.finishY : w.y[i];
     const z = r.base * r.zoom, R = MARBLE_RADIUS * 0.5;
@@ -666,6 +679,21 @@ export class Director {
     slot.on = true; slot.i = i; slot.kind = kind; slot.place = place; slot.tEv = w.t; slot.prio = prio;
   }
 
+  /**
+   * Marble i just reappeared at its respawn point: a camera candidate for a moment (the player's marble
+   * outranks the others'). Never a replay; the player's marble respawning off-screen gets a toast.
+   */
+  _onRespawn(i) {
+    const r = this.race, w = r.world, hl = r.hl[i] === 1;
+    this.stats.rsp++;
+    if (hl || !this.rspHl || this.clock - this.rspT > RSP_WIN) { this.rspI = i; this.rspT = this.clock; this.rspHl = hl; }
+    if (!hl || !r.W) return;
+    const x = w.x[i], y = w.y[i];
+    const z = r.base * r.zoom, R = MARBLE_RADIUS * 0.5, visW = r.W / z;
+    const on = x > r.viewLeft + R && x < r.viewLeft + visW - R && y > r.viewTop + this.insetTop / z && y < r.viewBottom - R;
+    if (!on) { this.stats.rspToast++; this._toast(EVK_RESPAWN, i, 0); }
+  }
+
   // ---------- history ----------
   /** Sample every marble at ~30 Hz of SIM time (call after the sim steps). */
   record() {
@@ -683,7 +711,7 @@ export class Director {
         this.hs[o + i] = 2 + Math.round(clamp01(r.fallT[i] / FT) * 253);
       } else {
         this.hx[o + i] = w.x[i]; this.hy[o + i] = w.y[i];
-        this.hs[o + i] = v === 2 || st[i] === GONE ? 0 : 1;
+        this.hs[o + i] = v === 2 || st[i] === GONE || st[i] === RESPAWN ? 0 : 1;
       }
       this.hr[o + i] = w.rot[i];
     }
@@ -750,7 +778,7 @@ export class Director {
     const r = this.race, info = r.infos[i], dpr = r.dpr || 1;
     const fs = Math.round(Math.max(17, Math.min(24, r.W * 0.028)) * dpr);    // headline size
     const ns = Math.round(fs * 0.72);
-    const head = kind === EVK_FINISH ? 'FINISHED!' : 'OUT!';
+    const head = kind === EVK_FINISH ? 'FINISHED!' : kind === EVK_RESPAWN ? 'RESPAWN!' : 'OUT!';
     const tag = kind === EVK_FINISH ? '#' + place : '';
     const name = String(info.name || '').toUpperCase();
     const dd = Math.round(fs * 2.0), pad = Math.round(fs * 0.4), bw = Math.max(2, Math.round(3 * dpr));
@@ -781,7 +809,7 @@ export class Director {
     const hy = cy - ns * 0.48;
     g.lineWidth = Math.max(3, fs * 0.2); g.strokeStyle = INK;
     g.strokeText(head, x, hy);
-    g.fillStyle = kind === EVK_FINISH ? GOLD : PINK;
+    g.fillStyle = kind === EVK_FINISH ? GOLD : kind === EVK_RESPAWN ? RED : PINK;
     g.fillText(head, x, hy);
     if (tag) {
       const tx = x + g.measureText(head + ' ').width;

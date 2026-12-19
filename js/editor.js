@@ -27,6 +27,11 @@ const RANGE = {
   spinner: { len: [80, 360] },
   funnel: { w: [200, 900], gap: [70, 200], depth: [80, 400] },
   hole: { w: [60, 300], h: [40, 160] },
+  // 🟥 red = respawn (CONTRACT.md "Red = respawn"): touching red sends the marble back to the last checkpoint
+  redbar: { len: [80, 700] },
+  redpad: { w: [40, 300], h: [30, 160] },
+  redspinner: { len: [80, 360] },
+  checkpoint: {},                                     // y only: a full-width line
 };
 const DEFAULTS = {
   block: { w: 150, h: 40, rot: 0 },
@@ -36,7 +41,13 @@ const DEFAULTS = {
   bumper: { r: 30, rot: 0 },
   hole: { w: 120, h: 70, rot: 0 },
   funnel: { w: 500, gap: 110, depth: 180, rot: 0 },
+  redbar: { len: 220, rot: 0.35 },
+  redpad: { w: 120, h: 50, rot: 0 },
+  redspinner: { len: 200, speed: 2.4, rot: 0 },
+  checkpoint: { rot: 0 },
 };
+const RED = '#ff3b30', RED_DARK = '#b3161b', CP_GREEN = '#2fd35a';
+// palette groups: normal pieces | red pieces | markers (checkpoint + the finish tab)
 const TYPES = [
   { id: 'block', label: 'Block', color: '#8a5cff' },
   { id: 'peg', label: 'Peg', color: '#ffd23f' },
@@ -45,9 +56,18 @@ const TYPES = [
   { id: 'bumper', label: 'Bumper', color: '#ff4f9a' },
   { id: 'hole', label: 'Hole', color: '#3b4a7a' },
   { id: 'funnel', label: 'Funnel', color: '#ff9a1f' },
+  { id: 'redbar', label: 'Red bar', color: RED, group: 'red' },
+  { id: 'redpad', label: 'Red pad', color: RED, group: 'red' },
+  { id: 'redspinner', label: 'Red spinner', color: RED, group: 'red' },
+  { id: 'checkpoint', label: 'Check­point', name: 'Checkpoint', color: CP_GREEN, group: 'mark' },
 ];
-const LABEL = Object.fromEntries(TYPES.map((t) => [t.id, t.label]));
-const ROTATES = { block: 1, ramp: 1, spinner: 1 };        // circles look the same turned; holes + funnels ignore rot
+const LABEL = Object.fromEntries(TYPES.map((t) => [t.id, t.name || t.label]));
+const ROTATES = { block: 1, ramp: 1, spinner: 1, redbar: 1, redspinner: 1 };   // circles look the same turned; holes, pads, funnels ignore rot
+const BAR = { ramp: 1, redbar: 1 };                        // one segment, len + rotate
+const SPIN = { spinner: 1, redspinner: 1 };                // rotating bar, len + speed + rotate
+const RECT = { hole: 1, redpad: 1 };                       // axis-aligned rect, w/h, no rotate
+const CP_X = 500, CP_HALF = 6;                             // checkpoint: spans the course; half thickness for hits
+const CP_TOP = AREA_Y0 + 90, CP_GAP = 80;                  // checkpoint y: below the start, and CP_GAP above the finish funnel
 const SPEEDS = [1.3, 2.4, 3.6];                            // spinner speed steps (rad/s), sign = direction
 const SPEED_NAMES = ['Slow', 'Fast', 'Turbo'];
 const THEME_IDS = ['sky', 'space', 'candy', 'algodoo'];
@@ -99,7 +119,7 @@ function drawIcon(g, name, x, y, size, color) {
 
 // ---------------------------------------------------------------- piece geometry
 function segsOf(p) {
-  if (p.type === 'ramp' || p.type === 'spinner') {
+  if (BAR[p.type] || SPIN[p.type]) {
     const c = Math.cos(p.rot || 0) * p.len / 2, s = Math.sin(p.rot || 0) * p.len / 2;
     return [[p.x - c, p.y - s, p.x + c, p.y + s]];
   }
@@ -116,14 +136,15 @@ function extent(p) {
       const c = Math.abs(Math.cos(p.rot || 0)), s = Math.abs(Math.sin(p.rot || 0));
       return [c * p.w / 2 + s * p.h / 2, s * p.w / 2 + c * p.h / 2];
     }
-    case 'ramp': {
+    case 'ramp': case 'redbar': {
       const c = Math.abs(Math.cos(p.rot || 0)), s = Math.abs(Math.sin(p.rot || 0));
       return [c * p.len / 2 + SEG_RADIUS, s * p.len / 2 + SEG_RADIUS];
     }
-    case 'spinner': return [p.len / 2 + SPINNER_RADIUS, p.len / 2 + SPINNER_RADIUS];
+    case 'spinner': case 'redspinner': return [p.len / 2 + SPINNER_RADIUS, p.len / 2 + SPINNER_RADIUS];
     case 'peg': case 'bumper': return [p.r, p.r];
     case 'funnel': return [p.w / 2 + SEG_RADIUS, p.depth / 2 + SEG_RADIUS];
-    case 'hole': return [p.w / 2, p.h / 2];
+    case 'hole': case 'redpad': return [p.w / 2, p.h / 2];
+    case 'checkpoint': return [(AREA_X1 - AREA_X0) / 2, CP_HALF];
     default: return [20, 20];
   }
 }
@@ -143,13 +164,14 @@ function toWorld(p, lx, ly) {
 /** Distance (world units) from a point to the piece's solid shape (0 inside). */
 function pieceDist(p, wx, wy) {
   switch (p.type) {
-    case 'block': case 'hole': {
+    case 'block': case 'hole': case 'redpad': {
       const [lx, ly] = p.type === 'block' ? toLocal(p, wx, wy) : [wx - p.x, wy - p.y];
       return Math.hypot(Math.max(Math.abs(lx) - p.w / 2, 0), Math.max(Math.abs(ly) - p.h / 2, 0));
     }
     case 'peg': case 'bumper': return Math.max(0, Math.hypot(wx - p.x, wy - p.y) - p.r);
-    case 'spinner': return Math.max(0, Math.hypot(wx - p.x, wy - p.y) - p.len / 2 - SPINNER_RADIUS);
-    case 'ramp': case 'funnel': {
+    case 'spinner': case 'redspinner': return Math.max(0, Math.hypot(wx - p.x, wy - p.y) - p.len / 2 - SPINNER_RADIUS);
+    case 'checkpoint': return wx < AREA_X0 - 10 || wx > AREA_X1 + 10 ? 1e9 : Math.max(0, Math.abs(wy - p.y) - CP_HALF);
+    case 'ramp': case 'redbar': case 'funnel': {
       let d = 1e9;
       for (const s of segsOf(p)) d = Math.min(d, ptSeg(wx, wy, s[0], s[1], s[2], s[3]) - SEG_RADIUS);
       return Math.max(0, d);
@@ -168,9 +190,16 @@ function clampPiece(p, finishY, snap) {
     p[k] = clamp(v, r[k][0], r[k][1]);
   }
   if (p.type === 'funnel' && p.gap > p.w - 60) p.gap = Math.max(RANGE.funnel.gap[0], p.w - 60);
-  if (p.type === 'spinner') p.speed = clamp(Number(p.speed) || 2.4, -4, 4) || 2.4;
+  if (SPIN[p.type]) p.speed = clamp(Number(p.speed) || 2.4, -4, 4) || 2.4;
   p.rot = ROTATES[p.type] ? ((Number(p.rot) || 0) % TAU + TAU) % TAU : 0;
   if (p.rot > Math.PI) p.rot -= TAU;
+  if (p.type === 'checkpoint') {
+    // a full-width line: x is fixed, y stays between the start area and (well above) the finish
+    const [y0, y1] = cpLimits(finishY);
+    p.x = CP_X;
+    p.y = Math.round(clamp(Number(p.y) || y0, y0, Math.max(y0, y1)) * 10) / 10;
+    return p;
+  }
   const [ex, ey] = extent(p);
   const x0 = Math.max(AREA_X0, EDGE_X0 + ex), x1 = Math.min(AREA_X1, EDGE_X1 - ex), y0 = AREA_Y0 + ey, y1 = finishY - FINISH_GAP - ey;
   p.x = x0 <= x1 ? clamp(p.x, x0, x1) : 500;
@@ -179,6 +208,7 @@ function clampPiece(p, finishY, snap) {
   p.y = Math.round(p.y * 10) / 10;
   return p;
 }
+function cpLimits(finishY) { return [CP_TOP, finishY - FINISH_GAP - CP_GAP]; }
 function makePiece(type, x, y) {
   return { id: newId(), type, x, y, ...copy(DEFAULTS[type]) };
 }
@@ -260,14 +290,17 @@ class Editor {
 
     this.tiles = new Map();
     const pal = h('div', { class: 'ed-pal', role: 'toolbar', 'aria-label': 'Pieces' });
+    const groups = { main: h('div', { class: 'ed-grp' }), red: h('div', { class: 'ed-grp ed-grp-red', role: 'group', 'aria-label': 'Red pieces: touching red sends a marble back' }), mark: h('div', { class: 'ed-grp ed-grp-mark' }) };
     for (const t of TYPES) {
-      const b = h('button', { class: 'ed-tile', 'data-type': t.id, 'data-sfx': 'select', 'aria-pressed': 'false', style: { '--tc': t.color } },
+      const cls = 'ed-tile' + (t.group === 'red' ? ' ed-tile-red' : t.group === 'mark' ? ' ed-tile-cp' : '');
+      const b = h('button', { class: cls, 'data-type': t.id, 'data-sfx': 'select', 'aria-pressed': 'false', 'aria-label': LABEL[t.id], style: { '--tc': t.color } },
         ic(t.id, 'ed-tile-ic'), h('span', { class: 'ed-tile-lbl', text: t.label }));
       this.tiles.set(t.id, b);
-      pal.append(b);
+      groups[t.group || 'main'].append(b);
     }
-    pal.append(h('button', { class: 'ed-tile ed-tile-finish', 'data-act': 'goto-finish', 'data-sfx': 'secondary', style: { '--tc': '#ffffff' } },
+    groups.mark.append(h('button', { class: 'ed-tile ed-tile-finish', 'data-act': 'goto-finish', 'data-sfx': 'secondary', style: { '--tc': '#ffffff' } },
       ic('finish', 'ed-tile-ic'), h('span', { class: 'ed-tile-lbl', text: 'Finish' })));
+    pal.append(groups.main, groups.red, groups.mark);
 
     this.canvas = h('canvas', { class: 'ed-canvas', 'aria-label': 'Course' });
     this.ctx = this.canvas.getContext('2d');
@@ -321,6 +354,7 @@ class Editor {
     this.loop = this.loop.bind(this);
     this.raf = requestAnimationFrame(this.loop);
 
+    this.probeCompile();
     let doc = null;
     if (docId) doc = this.safe(() => this.C.getCustom(docId));
     if (!doc) {
@@ -333,6 +367,30 @@ class Editor {
       this.load(this.safe(() => this.C.newDoc(this.templates()[0] && this.templates()[0].id)) || this.blankDoc(), false);
       this.openTracks(true);
     }
+  }
+
+  /** Which of the newer piece types does compileCustom already turn into track data? The rest get an editor overlay. */
+  probeCompile() {
+    const base = { ...this.blankDoc(), id: 'c_probe' };
+    const run = (pieces) => { try { return this.C.compileCustom({ ...base, pieces }) || null; } catch (e) { return null; } };
+    const rel = (t) => { if (t && typeof TR.releaseTrackCache === 'function') { try { TR.releaseTrackCache(t); } catch (e) { /* ignore */ } } };
+    const at = (type, extra) => [{ id: 'q', type, x: 500, y: 1000, rot: 0.3, ...copy(DEFAULTS[type]), ...extra }];
+    const t0 = run([]);
+    const n = (t, f) => (t ? f(t) : 0);
+    const dangerSegs = (t) => (t.segments || []).filter((q) => q.danger).length;
+    const dangerSpin = (t) => (t.spinners || []).filter((q) => q.danger).length;
+    const zones = (t) => (t.zones || []).length, cps = (t) => (t.checkpoints || []).length;
+    const tb = run(at('redbar')), tp = run(at('redpad')), ts = run(at('redspinner')), tc = run(at('checkpoint'));
+    const nat = {
+      redbar: n(tb, dangerSegs) > n(t0, dangerSegs),
+      redpad: n(tp, zones) > n(t0, zones),
+      redspinner: n(ts, dangerSpin) > n(t0, dangerSpin),
+      checkpoint: n(tc, cps) > n(t0, cps),
+    };
+    for (const t of [t0, tb, tp, ts, tc]) rel(t);
+    this.overlay = {};
+    for (const k in nat) if (!nat[k]) this.overlay[k] = 1;
+    this.native = nat;
   }
 
   safe(fn, fallback = null) {
@@ -512,9 +570,10 @@ class Editor {
     const p = this.piece(this.sel);
     if (!p) return;
     const before = this.key2();
-    const q = { ...copy(p), id: newId(), x: p.x + 50, y: p.y + 50 };
+    const d = p.type === 'checkpoint' ? 150 : 50;
+    const q = { ...copy(p), id: newId(), x: p.x + 50, y: p.y + d };
     clampPiece(q, this.doc.finishY, false);
-    if (Math.abs(q.x - p.x) < 1 && Math.abs(q.y - p.y) < 1) { q.x = p.x - 50; q.y = p.y - 50; clampPiece(q, this.doc.finishY, false); }
+    if (Math.abs(q.x - p.x) < 1 && Math.abs(q.y - p.y) < 1) { q.x = p.x - 50; q.y = p.y - d; clampPiece(q, this.doc.finishY, false); }
     this.doc.pieces.push(q);
     this.sel = q.id;
     this.recompile();
@@ -535,7 +594,7 @@ class Editor {
   }
   spinDir() {
     const p = this.piece(this.sel);
-    if (!p || p.type !== 'spinner') return;
+    if (!p || !SPIN[p.type]) return;
     const before = this.key2();
     p.speed = -p.speed;
     this.recompile();
@@ -545,7 +604,7 @@ class Editor {
   }
   spinSpeed() {
     const p = this.piece(this.sel);
-    if (!p || p.type !== 'spinner') return;
+    if (!p || !SPIN[p.type]) return;
     const before = this.key2();
     const k = this.speedIdx(p);
     p.speed = Math.sign(p.speed || 1) * SPEEDS[(k + 1) % SPEEDS.length];
@@ -904,9 +963,9 @@ class Editor {
     const ratio = (v, v0) => Math.abs(v) / Math.max(4, Math.abs(v0));
     switch (g.which) {
       case 'resize':
-        if (p.type === 'block' || p.type === 'hole') { p.w = b.w * ratio(lx, g.lx0); p.h = b.h * ratio(ly, g.ly0); }
+        if (p.type === 'block' || RECT[p.type]) { p.w = b.w * ratio(lx, g.lx0); p.h = b.h * ratio(ly, g.ly0); }
         else if (p.type === 'peg' || p.type === 'bumper') p.r = b.r * Math.hypot(wx - b.x, wy - b.y) / Math.max(4, g.d0);
-        else if (p.type === 'ramp' || p.type === 'spinner') p.len = b.len * Math.max(0.05, lx) / Math.max(4, g.lx0);
+        else if (BAR[p.type] || SPIN[p.type]) p.len = b.len * Math.max(0.05, lx) / Math.max(4, g.lx0);
         else if (p.type === 'funnel') { p.w = b.w * ratio(lx, g.lx0); p.depth = b.depth * ratio(ly, g.ly0); }
         break;
       case 'gap': p.gap = b.gap * ratio(lx, g.lx0); break;
@@ -918,19 +977,22 @@ class Editor {
   }
 
   hitPiece(wx, wy, tol) {
+    // checkpoint lines span the whole course, so any real piece under the finger wins over them
     const sel = this.piece(this.sel);
-    if (sel && pieceDist(sel, wx, wy) <= tol) return sel;
-    let best = null, bd = Infinity;
+    if (sel && sel.type !== 'checkpoint' && pieceDist(sel, wx, wy) <= tol) return sel;
+    let best = null, bd = Infinity, line = null, ld = Infinity;
     const ps = this.doc.pieces;
     for (let i = ps.length - 1; i >= 0; i--) {
       const d = pieceDist(ps[i], wx, wy);
-      if (d <= tol && d < bd - 0.01) { bd = d; best = ps[i]; }
+      if (d > tol) continue;
+      if (ps[i].type === 'checkpoint') { if (d < ld - 0.01 || (ps[i] === sel && d <= ld + 0.01)) { ld = d; line = ps[i]; } }
+      else if (d < bd - 0.01) { bd = d; best = ps[i]; }
     }
-    return best;
+    return best || line;
   }
   finishMin() {
     let low = 0;
-    for (const p of this.doc.pieces) low = Math.max(low, p.y + extent(p)[1]);
+    for (const p of this.doc.pieces) low = Math.max(low, p.y + (p.type === 'checkpoint' ? CP_GAP : extent(p)[1]));
     return clamp(Math.ceil(low + FINISH_GAP), FINISH_MIN, FINISH_MAX);
   }
   finishTab() {
@@ -947,7 +1009,7 @@ class Editor {
   syncMini(rebuild) {
     const p = this.piece(this.sel);
     if (!p || this.g || this.testing || this.dragId) { this.hideMini(); return; }
-    const key = p.id + ':' + (p.type === 'spinner' ? p.speed : '');
+    const key = p.id + ':' + (SPIN[p.type] ? p.speed : '');
     if (rebuild || key !== this._miniKey) {
       this._miniKey = key;
       const m = this.mini;
@@ -955,7 +1017,7 @@ class Editor {
       const btn = (act, name, label, cls, sfx, txt) => h('button', { class: 'btn-icon ed-mini-btn ' + (cls || ''), 'data-act': act, 'aria-label': label, title: label, 'data-sfx': sfx || 'secondary' },
         ic(name), txt ? h('span', { class: 'ed-mini-txt', text: txt }) : null);
       m.append(btn('dup', 'duplicate', 'Duplicate', 'ed-blue', 'secondary'));
-      if (p.type === 'spinner') {
+      if (SPIN[p.type]) {
         m.append(btn('spin-dir', p.speed >= 0 ? 'redo' : 'undo', p.speed >= 0 ? 'Spins clockwise (tap to flip)' : 'Spins the other way (tap to flip)', 'ed-sun', 'secondary'));
         m.append(btn('spin-speed', 'speed', 'Speed: ' + SPEED_NAMES[this.speedIdx(p)], 'ed-wide ed-lime', 'secondary', SPEED_NAMES[this.speedIdx(p)]));
       }
@@ -998,6 +1060,7 @@ class Editor {
     const k = V.s * dpr;
     g.setTransform(k, 0, 0, k, (V.W / 2 - V.cx * V.s) * dpr, (V.H / 2 - V.cy * V.s) * dpr);
     try { TR.drawTrack(g, this.track, this.theme, t); } catch (e) { if (!this._drawErr) { this._drawErr = true; console.error('[editor] drawTrack', e); } }
+    this.drawOverlay(g, this.doc.pieces, this.theme, t, this.dragId);
     const busy = this.g && (this.g.kind === 'move' || this.g.kind === 'place' || this.g.kind === 'handle' || this.g.kind === 'pinch' || this.g.kind === 'finish');
     if (busy && (this.g.kind !== 'move' || this.g.moved)) this.drawGuides(g);
     const drag = this.piece(this.dragId);
@@ -1035,6 +1098,16 @@ class Editor {
       g.fill();
     }
     g.restore();
+  }
+
+  /** Pieces the compiled track doesn't contain yet (see probeCompile) are drawn by the editor itself. */
+  drawOverlay(g, pieces, th, t, skipId) {
+    const ov = this.overlay;
+    if (!ov) return;
+    let any = false;
+    for (const k in ov) { any = true; break; }
+    if (!any) return;
+    for (const p of pieces) if (ov[p.type] && p.id !== skipId) this.drawPiece(g, p, th, t);
   }
 
   /** Light stand-in for a piece while it is dragged (the compiled track doesn't have it yet). */
@@ -1084,6 +1157,35 @@ class Editor {
         g.fillStyle = th.pitDeep || '#0f1a4a'; g.fill();
         break;
       }
+      // red pieces + checkpoints: the editor's own look (used while dragging, and until the compiled track draws them)
+      case 'redbar': {
+        const s = segsOf(p)[0];
+        redBar(g, s[0], s[1], s[2], s[3], SEG_RADIUS, ink, t);
+        break;
+      }
+      case 'redspinner': {
+        const a = (p.rot || 0) + (p.speed || 0) * t;
+        const c = Math.cos(a) * p.len / 2, s = Math.sin(a) * p.len / 2;
+        redBar(g, p.x - c, p.y - s, p.x + c, p.y + s, SPINNER_RADIUS, ink, t);
+        g.beginPath(); g.arc(p.x, p.y, 11, 0, TAU); g.fillStyle = '#fff'; g.fill(); g.lineWidth = 3; g.strokeStyle = ink; g.stroke();
+        break;
+      }
+      case 'redpad': {
+        const x = p.x - p.w / 2, y = p.y - p.h / 2, r = Math.min(12, p.h / 3);
+        g.save();
+        g.shadowColor = 'rgba(255,59,48,' + (0.45 + 0.3 * Math.sin(t * 5)) + ')'; g.shadowBlur = 16;
+        rrect(g, x, y, p.w, p.h, r); g.fillStyle = RED; g.fill();
+        g.restore();
+        g.save();
+        rrect(g, x, y, p.w, p.h, r); g.clip();
+        g.strokeStyle = RED_DARK; g.lineWidth = 9; g.beginPath();
+        for (let k = -p.h; k < p.w + p.h; k += 26) { g.moveTo(x + k, y + p.h); g.lineTo(x + k + p.h, y); }
+        g.stroke();
+        g.restore();
+        rrect(g, x, y, p.w, p.h, r); g.lineWidth = th.flat ? 2 : 4; g.strokeStyle = ink; g.stroke();
+        break;
+      }
+      case 'checkpoint': drawCheckpoint(g, p.y, ink); break;
       default: break;
     }
     g.restore();
@@ -1145,10 +1247,11 @@ class Editor {
           g.save(); g.translate(p.x, p.y); g.rotate(p.rot || 0);
           rrectPath(g, -p.w / 2 - pad, -p.h / 2 - pad, p.w + 2 * pad, p.h + 2 * pad, Math.min(16, p.h / 2 + pad));
           g.restore(); break;
-        case 'hole': rrectPath(g, p.x - p.w / 2 - pad, p.y - p.h / 2 - pad, p.w + 2 * pad, p.h + 2 * pad, 16); break;
+        case 'hole': case 'redpad': rrectPath(g, p.x - p.w / 2 - pad, p.y - p.h / 2 - pad, p.w + 2 * pad, p.h + 2 * pad, 16); break;
         case 'peg': case 'bumper': g.arc(p.x, p.y, p.r + pad, 0, TAU); break;
-        case 'spinner': g.arc(p.x, p.y, p.len / 2 + SPINNER_RADIUS + pad, 0, TAU); break;
-        case 'ramp': case 'funnel':
+        case 'spinner': case 'redspinner': g.arc(p.x, p.y, p.len / 2 + SPINNER_RADIUS + pad, 0, TAU); break;
+        case 'checkpoint': rrectPath(g, AREA_X0 - pad, p.y - CP_HALF - pad, AREA_X1 - AREA_X0 + 2 * pad, 2 * (CP_HALF + pad), CP_HALF + pad); break;
+        case 'ramp': case 'redbar': case 'funnel':
           for (const q of segsOf(p)) capsulePath(g, q[0], q[1], q[2], q[3], SEG_RADIUS + pad);
           break;
         default: break;
@@ -1162,7 +1265,7 @@ class Editor {
     path();
     g.setLineDash([10 / s, 8 / s]); g.lineDashOffset = -now / 40 / s;
     g.strokeStyle = '#fff'; g.lineWidth = 2.5 / s; g.stroke(); g.setLineDash([]);
-    if (p.type === 'spinner') {
+    if (SPIN[p.type]) {
       // the start angle (rot) as a dashed bar, plus a direction arrow
       const c = Math.cos(p.rot) * p.len / 2, sn = Math.sin(p.rot) * p.len / 2;
       g.beginPath(); g.moveTo(p.x - c, p.y - sn); g.lineTo(p.x + c, p.y + sn);
@@ -1199,9 +1302,9 @@ class Editor {
         add('rotate', [tx + nx * 44, ty + ny * 44], PINK, 'redo');
         break;
       }
-      case 'hole': add('resize', out(p.x + p.w / 2, p.y + p.h / 2, 46), SUN, 'move'); break;
+      case 'hole': case 'redpad': add('resize', out(p.x + p.w / 2, p.y + p.h / 2, 46), SUN, 'move'); break;
       case 'peg': case 'bumper': add('resize', out(p.x + p.r * 0.7071, p.y + p.r * 0.7071, 46), SUN, 'move'); break;
-      case 'ramp': case 'spinner':
+      case 'ramp': case 'spinner': case 'redbar': case 'redspinner':
         add('resize', out(...toWorld(p, p.len / 2, 0), 46), SUN, 'move');
         add('rotate', out(...toWorld(p, -p.len / 2, 0), 46), PINK, 'redo');
         break;
@@ -1228,6 +1331,13 @@ class Editor {
       if (hd.which === 'resize' && p.type !== 'funnel') g.rotate(0);
       drawIcon(g, hd.name, 0, 0, 20, INK);
       g.restore();
+    }
+    if (p.type === 'checkpoint') {
+      const bx = clamp(cx, 40, V.W - 40);
+      g.beginPath(); g.arc(bx, cy + 3, 17, 0, TAU); g.fillStyle = INK; g.fill();
+      g.beginPath(); g.arc(bx, cy, 17, 0, TAU); g.fillStyle = CP_GREEN; g.fill();
+      g.lineWidth = 3.5; g.strokeStyle = INK; g.stroke();
+      drawIcon(g, 'length', bx, cy, 22, INK);
     }
   }
 
@@ -1274,6 +1384,7 @@ class Editor {
     const s = Math.min(TW / 1060, TH / (bottom - top));
     g.setTransform(s, 0, 0, s, TW / 2 - 500 * s, (TH - (bottom - top) * s) / 2 - top * s);
     try { TR.drawTrack(g, tr, th, 0); } catch (e) { /* ignore */ }
+    try { this.drawOverlay(g, Array.isArray(doc.pieces) ? doc.pieces : [], th, 0, null); } catch (e) { /* ignore */ }
     if (typeof TR.releaseTrackCache === 'function') { try { TR.releaseTrackCache(tr); } catch (e) { /* ignore */ } }
     try { return c.toDataURL('image/jpeg', 0.72); } catch (e) { return ''; }
   }
@@ -1500,7 +1611,7 @@ class Editor {
     this.refresh();
     this.hideMini();
     this.setHint(null);
-    const T = this.testing = { race: null, fin: 0, fell: 0, timer: 0, done: false, music: null, detach: null };
+    const T = this.testing = { race: null, fin: 0, fell: 0, resp: 0, timer: 0, done: false, music: null, detach: null };
     this.el.classList.add('testing');
     this.canvas.hidden = true;
     this.testCanvas.hidden = false;
@@ -1512,6 +1623,7 @@ class Editor {
       if (this.testing !== T) return;
       if (e.type === 'finish') { T.fin++; this.testStatus(); }
       else if (e.type === 'fall') { T.fell++; this.testStatus(); }
+      else if (e.type === 'respawn') { T.resp++; this.testStatus(); }   // only if Race reports respawns (optional)
       else if (e.type === 'done') {
         T.done = true;
         const n = marbles.length, stuck = n - T.fin - T.fell;
@@ -1552,6 +1664,7 @@ class Editor {
     const parts = [];
     if (T.fin) parts.push(T.fin + ' finished');
     if (T.fell) parts.push(T.fell + ' in holes');
+    if (T.resp) parts.push(T.resp + (T.resp === 1 ? ' respawn' : ' respawns'));
     if (done && stuck) parts.push(stuck + ' stuck');
     const txt = done ? (parts.join(' · ') || 'Done!') : parts.length ? parts.join(' · ') : 'Testing…';
     const span = this.testPill.querySelector('span:last-child');
@@ -1607,6 +1720,38 @@ function rrectPath(g, x, y, w, h, r) {
   g.closePath();
 }
 function rrect(g, x, y, w, h, r) { g.beginPath(); rrectPath(g, x, y, w, h, r); }
+/** A red (respawn) bar: ink outline, red core, white hazard dashes, soft pulsing glow. */
+function redBar(g, x1, y1, x2, y2, R, ink, t) {
+  g.save();
+  g.lineCap = 'round';
+  g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2);
+  g.shadowColor = 'rgba(255,59,48,' + (0.45 + 0.3 * Math.sin(t * 5)) + ')'; g.shadowBlur = 16;
+  g.strokeStyle = ink; g.lineWidth = R * 2 + 5; g.stroke();
+  g.shadowBlur = 0;
+  g.strokeStyle = RED; g.lineWidth = R * 2 - 3; g.stroke();
+  g.lineCap = 'butt';
+  g.setLineDash([12, 12]);
+  g.strokeStyle = 'rgba(255,255,255,.7)'; g.lineWidth = Math.max(2, R * 2 - 11); g.stroke();
+  g.restore();
+}
+/** Checkpoint: a dashed green line across the course with a small flag at the left wall. */
+function drawCheckpoint(g, y, ink) {
+  g.save();
+  g.lineCap = 'round';
+  g.beginPath(); g.moveTo(AREA_X0 + 4, y); g.lineTo(AREA_X1 - 4, y);
+  g.strokeStyle = 'rgba(29,43,83,.55)'; g.lineWidth = 11; g.stroke();
+  g.setLineDash([26, 16]);
+  g.strokeStyle = CP_GREEN; g.lineWidth = 7; g.stroke();
+  g.setLineDash([]);
+  const px = AREA_X0 + 22;
+  g.beginPath(); g.moveTo(px, y); g.lineTo(px, y - 62);
+  g.strokeStyle = ink; g.lineWidth = 6; g.stroke();
+  g.beginPath(); g.moveTo(px + 2, y - 62); g.lineTo(px + 46, y - 49); g.lineTo(px + 2, y - 36); g.closePath();
+  g.fillStyle = CP_GREEN; g.fill();
+  g.lineJoin = 'round'; g.lineWidth = 4; g.strokeStyle = ink; g.stroke();
+  g.beginPath(); g.arc(px, y, 7, 0, TAU); g.fillStyle = '#fff'; g.fill(); g.lineWidth = 3; g.stroke();
+  g.restore();
+}
 function capsulePath(g, x1, y1, x2, y2, R) {
   const a = Math.atan2(y2 - y1, x2 - x1), q = Math.PI / 2;
   g.moveTo(x1 + Math.cos(a + q) * R, y1 + Math.sin(a + q) * R);

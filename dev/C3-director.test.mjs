@@ -21,7 +21,7 @@ globalThis.document = { createElement: () => ({ width: 0, height: 0, getContext:
 
 const { Race } = await import('../js/race.js');
 const { generateTrack } = await import('../js/tracks.js');
-const { minEliminations } = await import('../js/config.js');
+const minEliminations = () => 1; // game speed was removed
 // no drawing in node: keep the view bookkeeping only
 Race.prototype._render = function () { this._updateView(); };
 

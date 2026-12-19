@@ -1,7 +1,7 @@
 // Custom (editor-made) courses: compile to a Track, local storage, starter templates (owner: Y).
 // Pure data + localStorage only (no DOM), so it also runs in node (see dev/Y-templates.mjs).
 // See CONTRACT.md "Create mode: track editor".
-import { buildFrame, FRAME, THEMES, funnelDepth, pitCapFor } from './tracks.js';
+import { buildFrame, FRAME, THEMES, funnelDepth, pitCapFor, respawnSpots } from './tracks.js';
 import { SEG_RADIUS, SPINNER_RADIUS } from './config.js';
 const FINISH_CLEAR = funnelDepth() + 10; // pieces stay above the finish funnel
 
@@ -23,10 +23,16 @@ export const PIECE_SIZES = {
   spinner: { len: [80, 360], speed: [-4, 4] },
   funnel: { w: [200, 900], gap: [70, 200], depth: [80, 400] },
   hole: { w: [60, 300], h: [40, 160] },
+  // 🟥 red = respawn (CONTRACT.md "Red = respawn"): touching red sends the marble back to the last checkpoint
+  redbar: { len: [80, 700] },                   // -> a 'ramp' segment with danger: true
+  redpad: { w: [40, 300], h: [30, 160] },       // -> a zone (axis-aligned rect, rotation ignored)
+  redspinner: { len: [80, 360], speed: [-4, 4] }, // -> a spinner with danger: true
+  checkpoint: {},                               // y only: a line across the course; xs come from the compiled geometry
 };
 const DEFAULT_SIZE = {
   block: { w: 160, h: 50 }, ramp: { len: 300 }, peg: { r: 14 }, bumper: { r: 26 },
   spinner: { len: 220, speed: 2 }, funnel: { w: 500, gap: 110, depth: 180 }, hole: { w: 110, h: 60 },
+  redbar: { len: 220 }, redpad: { w: 100, h: 40 }, redspinner: { len: 200, speed: 2.4 }, checkpoint: {},
 };
 
 const num = (v, d) => (typeof v === 'number' && isFinite(v) ? v : d);
@@ -52,11 +58,11 @@ function topExtent(q) {
   const c = Math.abs(Math.cos(q.rot)), s = Math.abs(Math.sin(q.rot));
   switch (q.type) {
     case 'block': return (q.w * s + q.h * c) / 2;
-    case 'ramp': return (q.len / 2) * s + SR;
+    case 'ramp': case 'redbar': return (q.len / 2) * s + SR;
     case 'peg': case 'bumper': return q.r;
-    case 'spinner': return q.len / 2 + SPINNER_RADIUS;
+    case 'spinner': case 'redspinner': return q.len / 2 + SPINNER_RADIUS;
     case 'funnel': return q.depth / 2 + SR;
-    case 'hole': return q.h / 2;
+    case 'hole': case 'redpad': return q.h / 2;
     default: return 0;
   }
 }
@@ -91,12 +97,14 @@ export function compileCustom(doc, opts = {}) {
   const segs = tr.segments;
   const seg = (x1, y1, x2, y2, kind, tag) => {
     const c = clipX(x1, y1, x2, y2);
-    if (!c) return;
+    if (!c) return null;
     const s = { x1: rd(c[0]), y1: rd(c[1]), x2: rd(c[2]), y2: rd(c[3]), kind };
     if (tag) s.tag = tag;
     segs.push(s);
+    return s;
   };
   const pieces = Array.isArray(d.pieces) ? d.pieces.slice(0, MAX_PIECES) : [];
+  const cpYs = [];
   for (const raw of pieces) {
     const q = cleanPiece(raw, finishY);
     if (!q) continue;
@@ -114,17 +122,21 @@ export function compileCustom(doc, opts = {}) {
         tr.blocks.push({ x: rd(x), y: rd(y), w: rd(q.w), h: rd(q.h), rot: Math.round(rot * 1000) / 1000 });
         break;
       }
-      case 'ramp': {
+      case 'ramp': case 'redbar': {
         const h = q.len / 2;
-        seg(x - c * h, y - s * h, x + c * h, y + s * h, 'ramp');
+        const sg = seg(x - c * h, y - s * h, x + c * h, y + s * h, 'ramp');
+        if (sg && q.type === 'redbar') sg.danger = true;
         break;
       }
       case 'peg': case 'bumper':
         tr.pegs.push({ x: rd(x), y: rd(y), r: rd(q.r), kind: q.type, hitT: -1 });
         break;
-      case 'spinner':
-        tr.spinners.push({ x: rd(x), y: rd(y), len: rd(q.len), speed: Math.round(q.speed * 100) / 100, angle0: Math.round(rot * 1000) / 1000 });
+      case 'spinner': case 'redspinner': {
+        const sp = { x: rd(x), y: rd(y), len: rd(q.len), speed: Math.round(q.speed * 100) / 100, angle0: Math.round(rot * 1000) / 1000 };
+        if (q.type === 'redspinner') sp.danger = true;
+        tr.spinners.push(sp);
         break;
+      }
       case 'funnel': {
         // a V: top corners w apart, bottom opening gap apart (centre lines), depth tall; rotation ignored
         const t = y - q.depth / 2, b = y + q.depth / 2;
@@ -137,13 +149,45 @@ export function compileCustom(doc, opts = {}) {
         if (x1 - x0 >= 20) tr.pits.push({ x: rd(x0), y: rd(y - q.h / 2), w: rd(x1 - x0), h: rd(q.h) });
         break;
       }
+      case 'redpad': {
+        const x0 = clamp(x - q.w / 2, FRAME.inner[0], FRAME.inner[1]), x1 = clamp(x + q.w / 2, FRAME.inner[0], FRAME.inner[1]);
+        if (x1 - x0 >= 20) tr.zones.push({ x: rd(x0), y: rd(y - q.h / 2), w: rd(x1 - x0), h: rd(q.h) });
+        break;
+      }
+      case 'checkpoint':
+        cpYs.push(y);
+        break;
     }
   }
+  tr.checkpoints = compileCheckpoints(tr, cpYs, finishY);
   tr.signature = 'custom:' + String(d.id || 'draft') + ':' + num(d.updated, 0);
   tr.customId = typeof d.id === 'string' ? d.id : null;
   tr.name = typeof d.name === 'string' ? d.name : '';
   return tr;
 }
+
+/**
+ * Checkpoints {y, xs} from Liam's checkpoint lines, sorted top to bottom (lines closer than 60 merge).
+ * xs = clear drop spots just below the line, from the compiled geometry (tracks.js respawnSpots).
+ * A crowded line slides down a little (up to 120) to find room; with no room at all it is left out.
+ */
+function compileCheckpoints(tr, ys, finishY) {
+  const out = [];
+  const yMax = finishY - FINISH_CLEAR;
+  for (const y0 of ys.slice().sort((a, b) => a - b)) {
+    if (out.length && y0 - out[out.length - 1].y < 60) continue;
+    let best = null;
+    for (let dy = 0; dy <= 120 && y0 + dy <= yMax; dy += 10) {
+      const xs = respawnSpots(tr, y0 + dy);
+      if (xs.length >= 3) { best = { y: rd(y0 + dy), xs }; break; }
+      if (!best && xs.length) best = { y: rd(y0 + dy), xs };
+    }
+    if (!best) { const xs = respawnSpots(tr, y0, { gap: MARBLE_GAP_TIGHT }); if (xs.length) best = { y: rd(y0), xs }; }
+    if (best) out.push(best);
+  }
+  return out;
+}
+const MARBLE_GAP_TIGHT = 8;
 
 // ---------------------------------------------------------------------------------------------
 // Storage (localStorage 'mr.customTracks': an array of CustomDoc). Every call is guarded.
@@ -234,7 +278,7 @@ export function newDoc(templateId) {
 
 // ---------------------------------------------------------------------------------------------
 // Starter templates (verified with the headless physics in dev/Y-templates.mjs: 20 marbles finish,
-// no timeouts; Danger Holes eats a few).
+// no timeouts; Danger Holes eats a few). Danger Holes and Spinner Storm also show the red = respawn rule.
 
 function tpl(id, name, themeId, finishY, pieces) {
   return {
@@ -291,7 +335,9 @@ function spinnerStorm() {
   for (let i = 0; i < 7; i++) {
     const y = 520 + i * 330, dir = i % 2 ? -1 : 1;
     if (i % 2 === 0) {
-      out.push({ type: 'spinner', x: 280, y, len: 300, speed: 2.2 * dir, rot: 0.4 });
+      // one small red spinner (row 3, left): touch it and you go back to the start (red = respawn)
+      if (i === 2) out.push({ type: 'redspinner', x: 230, y, len: 130, speed: 2.2 * dir, rot: 0.4 });
+      else out.push({ type: 'spinner', x: 280, y, len: 300, speed: 2.2 * dir, rot: 0.4 });
       out.push({ type: 'spinner', x: 720, y, len: 300, speed: -2.2 * dir, rot: 1.9 });
       out.push(P(500, y - 60, 14));
     } else {
@@ -318,12 +364,18 @@ function dangerHoles() {
   out.push({ type: 'block', x: 500, y: 1080, w: 60, h: 60, rot: Math.PI / 4 });
   out.push({ type: 'block', x: 145, y: 1180, w: 260, h: 36, rot: 0.42 });
   out.push({ type: 'block', x: 855, y: 1180, w: 260, h: 36, rot: -0.42 });
+  // checkpoint: a marble that touches red after this line comes back here, not at the start
+  out.push({ type: 'checkpoint', x: 500, y: 1290 });
   // bumper field
   for (const [x, y] of [[330, 1420], [670, 1420], [500, 1560], [200, 1640], [800, 1640]]) out.push(B(x, y, 26));
   // a gray diamond splits the stream onto the slabs
   out.push({ type: 'block', x: 500, y: 1820, w: 70, h: 70, rot: Math.PI / 4 });
   out.push({ type: 'block', x: 165, y: 2000, w: 300, h: 40, rot: 0.38 });
   out.push({ type: 'block', x: 835, y: 2000, w: 300, h: 40, rot: -0.38 });
+  out.push({ type: 'checkpoint', x: 500, y: 2100 });
+  // a pair of red pads in the last peg field: touch red = back to the checkpoint above
+  out.push({ type: 'redpad', x: 350, y: 2290, w: 60, h: 30 });
+  out.push({ type: 'redpad', x: 650, y: 2290, w: 60, h: 30 });
   // pegs, then the last holes by the walls
   for (let i = 0; i < 3; i++) {
     const y = 2230 + i * 100, xs = i % 2 ? [275, 425, 575, 725] : [200, 350, 500, 650, 800];

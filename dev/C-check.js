@@ -46,20 +46,40 @@ export function checkTrack(track, { minGap = 6 * MARBLE_RADIUS, minSlope = 12 } 
       if (cup) issues.push({ type: 'cup', msg: 'segments form an upward cup', x: mx, y: my });
     }
   }
+  // 🟥 red = respawn rules: never on side walls / funnels / the finish, <= half of a spinner row,
+  // never both roof arms of a split; pads inside the course and clear of obstacles; checkpoint spots clear
+  for (const s of track.segments) if (s.danger && (s.tag === 'side' || s.tag === 'basin' || s.tag === 'pit' || s.kind === 'funnel' || Math.max(s.y1, s.y2) > track.finishY - 300))
+    issues.push({ type: 'red', msg: `red on a ${s.tag || s.kind} segment`, x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 });
+  const rows = new Map();
+  for (const sp of track.spinners) { const k = Math.round(sp.y); const r = rows.get(k) || new Map(); r.set(sp.x, (r.get(sp.x) || false) || !!sp.danger); rows.set(k, r); }
+  for (const [y, hubs] of rows) { const red = [...hubs.values()].filter(Boolean).length; if (red && red > Math.floor(hubs.size / 2)) issues.push({ type: 'red', msg: `${red}/${hubs.size} spinners red in a row`, x: 500, y }); }
+  for (const z of track.zones || []) {
+    if (z.x < 25 || z.x + z.w > 975 || z.y < 330 || z.y + z.h > track.finishY) issues.push({ type: 'red', msg: 'red pad outside the course', x: z.x, y: z.y });
+    const C = { c: 0, s: { x1: z.x + z.h / 2, y1: z.y + z.h / 2, x2: z.x + z.w - z.h / 2, y2: z.y + z.h / 2 }, r: z.h / 2 };
+    for (const sh of shapes) if (shapeClearance(C, sh) < 2 * MARBLE_RADIUS) { issues.push({ type: 'red', msg: 'red pad too close to an obstacle', x: z.x + z.w / 2, y: z.y }); break; }
+  }
+  for (const cp of track.checkpoints || []) {
+    if (!cp.xs || cp.xs.length < 3) issues.push({ type: 'cp', msg: `checkpoint has ${cp.xs ? cp.xs.length : 0} drop spots`, x: 500, y: cp.y });
+    for (const x of cp.xs || []) {
+      const C = { c: 1, x, y: cp.y + 30, r: MARBLE_RADIUS };
+      if (shapes.some((sh) => shapeClearance(C, sh) < 2 * MARBLE_RADIUS - 0.5)) issues.push({ type: 'cp', msg: `drop spot x ${x} not clear`, x, y: cp.y + 30 });
+    }
+  }
   // pits sanity
   for (const p of track.pits) if (p.w < 2 * MARBLE_RADIUS + 2) issues.push({ type: 'pit', msg: `pit too narrow to fall in (${p.w})`, x: p.x, y: p.y });
   if (track.height < 3000 || track.height > 5200) issues.push({ type: 'size', msg: `height ${track.height}`, x: 500, y: 0 });
   // estimated pit catch: rows grouped by y
-  const rows = new Map();
-  for (const p of track.pits) rows.set(Math.round(p.y), (rows.get(Math.round(p.y)) || 0) + p.w);
+  const pitRows = new Map();
+  for (const p of track.pits) pitRows.set(Math.round(p.y), (pitRows.get(Math.round(p.y)) || 0) + p.w);
   let survive = 1;
-  for (const w of rows.values()) survive *= 1 - Math.min(0.9, (w * TRACK_TUNING.pitCatch) / 950);
+  for (const w of pitRows.values()) survive *= 1 - Math.min(0.9, (w * TRACK_TUNING.pitCatch) / 950);
   return {
     issues,
     stats: {
       height: track.height, segments: track.segments.length, pegs: track.pegs.filter((p) => p.kind !== 'bumper').length,
       bumpers: track.pegs.filter((p) => p.kind === 'bumper').length, spinners: track.spinners.length,
-      pits: track.pits.length, pitRows: rows.size, estCatch: 1 - survive,
+      pits: track.pits.length, pitRows: pitRows.size, estCatch: 1 - survive,
+      redPads: (track.zones || []).length, redBars: track.segments.filter((s) => s.danger).length, redSpinners: track.spinners.filter((s) => s.danger).length, checkpoints: (track.checkpoints || []).length,
     },
   };
 }

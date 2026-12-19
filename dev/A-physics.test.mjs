@@ -1,8 +1,9 @@
 // Headless physics soak test (owner A). Run: node dev/A-physics.test.mjs [races] [--real] [--n=56]
 // Simulates full races and reports duration, falls, timeouts, nudges, escapes/tunnels.
 import { World, STEP, ACTIVE, FINISHED, GONE, EV_FINISH, EV_FALL } from '../js/physics.js';
-import { MARBLE_RADIUS, minEliminations } from '../js/config.js';
+import { MARBLE_RADIUS } from '../js/config.js';
 import { buildTestTrack } from './A-stub-tracks.js';
+const minEliminations = () => 1; // game speed was removed (pits scale with aliveCount)
 
 const races = Number(process.argv[2]) || 20;
 const useReal = process.argv.includes('--real');

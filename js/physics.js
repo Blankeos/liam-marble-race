@@ -2,6 +2,8 @@
 // Circles vs circles, capsule segments, static pegs/bumpers, rotating spinner bars.
 // Fixed timestep with substeps, spatial hashes for statics and marbles, speed clamp +
 // centre-line crossing guard so marbles never tunnel through walls.
+// Red = respawn (CONTRACT): danger segments/spinners + zones send a marble to RESPAWN, then back at its last
+// checkpoint (or the spawn area) with a short invulnerability (see dev/RP-respawn.test.mjs).
 // Pure module: no DOM, runs in node too (see dev/A-physics.test.mjs).
 
 import { SEG_RADIUS, SPINNER_RADIUS, MARBLE_RADIUS } from './config.js';
@@ -11,10 +13,19 @@ export const ACTIVE = 0;    // racing
 export const FINISHED = 1;  // crossed the finish line, still physical (piles up in the basin)
 export const GONE = 2;      // removed from the simulation (fell into a pit, popped)
 export const FROZEN = 3;    // race over but never finished: drawn, not simulated
+export const RESPAWN = 4;   // touched red: out of the sim (no collisions, not drawn) until it reappears at its respawn point
 
 // Event types written into world.evType
 export const EV_FINISH = 1;
 export const EV_FALL = 2;
+export const EV_RESPAWN = 3;    // touched red (segment/spinner with danger: true, or centre in a track.zones rect)
+export const EV_RESPAWNED = 4;  // placed back at its respawn point (last checkpoint passed, else the spawn area)
+
+// Red = respawn (CONTRACT.md "Red = respawn")
+export const RESPAWN_DELAY = 0.6; // sim s between touching red and reappearing
+export const INVULN_TIME = 1.2;   // sim s of ignoring red after reappearing
+export const RESPAWN_CAP = 5;     // respawns per marble per race; after that it ignores red
+export const CP_DROP = 30;        // respawned marbles are dropped at checkpoint.y + CP_DROP (where TR keeps xs clear)
 
 // Hit kinds written into world.hitKind (the other body of the strongest impact this step)
 export const HIT_STATIC = 1;   // ramp / funnel segment
@@ -73,6 +84,13 @@ export class World {
     this.nudges = new Uint8Array(capacity);
     this.ghostUntil = new F(capacity);
     this.nudgeCount = 0;                          // stats
+    // red = respawn
+    this.invuln = new Float32Array(capacity);    // sim s left of ignoring red (> 0 right after a respawn)
+    this.respawnAt = new F(capacity);            // RESPAWN state: sim time it reappears
+    this.respawns = new Uint8Array(capacity);    // respawns this race (RESPAWN_CAP)
+    this.cp = new Int16Array(capacity).fill(-1); // index into this.cps of the last checkpoint line crossed (-1 none)
+    this.dHit = new Uint8Array(capacity);        // touched a danger segment/spinner this step
+    this.respawnCount = 0;                       // stats
     // start gate: a horizontal capsule under the spawn area; marbles settle on it until openGate()
     this.gateOn = false;
     this.hold = false;            // true: time (spinners) advances but marbles are not simulated
@@ -89,6 +107,10 @@ export class World {
 
     this._buildStatics(track);
     this._buildMarbleGrid(track);
+    // checkpoints sorted by y (cp[i] indexes this list); zones = red rects
+    this.cps = (Array.isArray(track.checkpoints) ? track.checkpoints : []).filter((c) => c && isFinite(c.y)).slice().sort((a, b) => a.y - b.y);
+    this.zones = Array.isArray(track.zones) ? track.zones : [];
+    this.hasRed = this.zones.length > 0 || this.segDangerN > 0 || this.spDangerN > 0;
   }
 
   rand() {
@@ -106,6 +128,7 @@ export class World {
     this.r[i] = r; this.state[i] = ACTIVE;
     this.anchorX[i] = x; this.anchorY[i] = y; this.anchorT[i] = 0;
     this.ghostUntil[i] = -1;
+    this.invuln[i] = 0; this.respawns[i] = 0; this.cp[i] = -1; this.dHit[i] = 0;
     return i;
   }
 
@@ -127,7 +150,82 @@ export class World {
   }
 
   remove(i) { this.state[i] = GONE; }
-  freeze(i) { if (this.state[i] === ACTIVE) this.state[i] = FROZEN; }
+  /** Race over: an ACTIVE marble stops; one waiting to respawn is put at its respawn point first. */
+  freeze(i) {
+    if (this.state[i] === RESPAWN) { this._placeRespawn(i); this.state[i] = FROZEN; }
+    else if (this.state[i] === ACTIVE) this.state[i] = FROZEN;
+  }
+
+  // ---------- red = respawn ----------
+  /** y the marble reappears at (its progress while in RESPAWN): last checkpoint's drop line, else the spawn area. */
+  respawnY(i) {
+    const k = this.cp[i];
+    if (k >= 0 && k < this.cps.length) return this.cps[k].y + CP_DROP;
+    const sp = this.track.spawn;
+    return sp ? sp.y1 - this.r[i] * 2 : 0;
+  }
+
+  /** Distance from (px, py) to the nearest other live marble (squared). */
+  _nearest2(i, px, py) {
+    const { x, y, state, n } = this;
+    let best = 1e18;
+    for (let j = 0; j < n; j++) {
+      if (j === i) continue;
+      const st = state[j];
+      if (st === GONE || st === RESPAWN) continue;
+      const dx = x[j] - px, dy = y[j] - py, d2 = dx * dx + dy * dy;
+      if (d2 < best) best = d2;
+    }
+    return best;
+  }
+
+  /**
+   * Put marble i at its respawn point (zero velocity). Spots: the last checkpoint's xs (in order), else
+   * spread across the spawn rect (centre first). The first spot with no marble within 2 radii wins,
+   * else the least crowded one. No allocations.
+   */
+  _placeRespawn(i) {
+    const ri = this.r[i], clear2 = (ri * 2 + 2) * (ri * 2 + 2);
+    const k = this.cp[i];
+    const cp = k >= 0 && k < this.cps.length ? this.cps[k] : null;
+    const xs = cp && Array.isArray(cp.xs) && cp.xs.length ? cp.xs : null;
+    let bx = 0, by = 0, bd = -1;
+    if (xs) {
+      const yy = cp.y + CP_DROP;
+      // start the search at a different spot each respawn (and per marble) so a marble doesn't fall the
+      // exact same path back onto the same red piece over and over
+      const s0 = (this.respawns[i] + i) % xs.length;
+      for (let qq = 0; qq < xs.length; qq++) {
+        const q = (s0 + qq) % xs.length;
+        const xx = +xs[q];
+        if (!(xx === xx)) continue;
+        const d2 = this._nearest2(i, xx, yy);
+        if (d2 > bd) { bd = d2; bx = xx; by = yy; }
+        if (d2 >= clear2) break;
+      }
+    }
+    if (bd < 0) {
+      const sp = this.track.spawn || { x0: 100, x1: 900, y0: 30, y1: 250 };
+      const yy = sp.y1 - ri * 2;
+      const lo = sp.x0 + ri + 4, hi = sp.x1 - ri - 4, mid = (lo + hi) / 2;
+      const SPOTS = 9, step = (hi - lo) / (SPOTS - 1);
+      const s0 = (this.respawns[i] + i) % SPOTS;
+      for (let qq = 0; qq < SPOTS; qq++) {   // centre, then alternating outward (rotated per respawn)
+        const q = (s0 + qq) % SPOTS;
+        const off = ((q + 1) >> 1) * (q & 1 ? -1 : 1);
+        const xx = mid + off * step;
+        const d2 = this._nearest2(i, xx, yy);
+        if (d2 > bd) { bd = d2; bx = xx; by = yy; }
+        if (d2 >= clear2) break;
+      }
+    }
+    bx += (this.rand() - 0.5) * 16;          // small jitter: never the exact same fall twice
+    this.x[i] = bx; this.y[i] = by; this.px[i] = bx; this.py[i] = by;
+    this.vx[i] = 0; this.vy[i] = 0;
+    this.anchorX[i] = bx; this.anchorY[i] = by; this.anchorT[i] = this.t; this.nudges[i] = 0;
+    this.ghostUntil[i] = -1;
+    this.dHit[i] = 0;
+  }
 
   // ---------- static geometry ----------
   _buildStatics(track) {
@@ -147,8 +245,17 @@ export class World {
       S[o + 9] = s.kind === 'wall' ? 1 : 0;
     }
     this.nSeg = ns;
+    // red pieces: per-segment / per-spinner danger flags (contacts mark dHit)
+    const SD = this.segDanger = new Uint8Array(Math.max(1, ns));
+    let nd = 0;
+    for (let i = 0; i < ns; i++) if (segs[i].danger === true) { SD[i] = 1; nd++; }
+    this.segDangerN = nd;
     this.pegs = track.pegs || [];
     this.spinners = track.spinners || [];
+    const SPD = this.spDanger = new Uint8Array(Math.max(1, this.spinners.length));
+    let nsd = 0;
+    for (let k = 0; k < this.spinners.length; k++) if (this.spinners[k].danger === true) { SPD[k] = 1; nsd++; }
+    this.spDangerN = nsd;
     const np = this.pegs.length;
     const P = this.peg = new Float64Array(np * 4);
     for (let i = 0; i < np; i++) {
@@ -245,7 +352,7 @@ export class World {
     const max2 = MAX_SPEED * MAX_SPEED;
     for (let i = 0; i < n; i++) {
       const st = state[i];
-      if (st === GONE || st === FROZEN) continue;
+      if (st > FINISHED) continue;            // GONE / FROZEN / RESPAWN: out of the sim
       px[i] = x[i]; py[i] = y[i];
       vy[i] += GRAVITY * h;
       const d = st === FINISHED ? settle : air;
@@ -258,7 +365,7 @@ export class World {
     this._marbleCollisions();
     for (let i = 0; i < n; i++) {
       const st = state[i];
-      if (st === GONE || st === FROZEN) continue;
+      if (st > FINISHED) continue;
       this._spinnerCollisions(i);
       this._staticCollisions(i);
       if (this.gateOn) this._segment(i, 0, r[i], this.gateSeg);
@@ -274,7 +381,7 @@ export class World {
     this.mUsedN = 0;
     for (let i = 0; i < n; i++) {
       const st = state[i];
-      if (st === GONE || st === FROZEN) { mCellOf[i] = -1; continue; }
+      if (st > FINISHED) { mCellOf[i] = -1; continue; }
       const c = this._cellOf(x[i], y[i]);
       mCellOf[i] = c;
       if (mHead[c] === -1) mUsed[this.mUsedN++] = c;
@@ -367,6 +474,7 @@ export class World {
       // surface velocity of the bar at the contact point: w x (c - centre)
       const svx = -s.speed * (cy - s.y), svy = s.speed * (cx - s.x);
       this._resolve(i, nx, ny, svx, svy, E_SPINNER, 0.12, cx + nx * SPINNER_RADIUS, cy + ny * SPINNER_RADIUS, HIT_SPINNER);
+      if (this.spDanger[k] === 1) this.dHit[i] = 1;
     }
   }
 
@@ -378,7 +486,7 @@ export class World {
     if (col < 0 || col >= this.sCols || row < 0 || row >= this.sRows) return;
     const c = row * this.sCols + col;
     const a0 = this.sStart[c], a1 = this.sStart[c + 1];
-    const S = this.seg, P = this.peg, items = this.sItems;
+    const S = this.seg, P = this.peg, items = this.sItems, SD = this.segDanger;
     const ghost = this.ghostUntil[i] > this.t;
     // two passes so a marble wedged in a corner settles against both surfaces
     for (let pass = 0; pass < 2; pass++) {
@@ -388,7 +496,7 @@ export class World {
         if (it >= 0) {
           const o = it * 10;
           if (ghost && S[o + 9] === 0) continue;
-          if (this._segment(i, o, ri, S)) touched = true;
+          if (this._segment(i, o, ri, S)) { touched = true; if (SD[it] === 1) this.dHit[i] = 1; }
         } else {
           if (ghost) continue;
           const j = -it - 1;
@@ -486,8 +594,24 @@ export class World {
     const pits = tr.pits || [];
     const finishY = tr.finishY;
     const t = this.t;
+    const cps = this.cps, ncp = cps.length, zones = this.zones, nz = zones.length;
+    const red = this.hasRed && !this.gateOn;
+    const inv = this.invuln, dHit = this.dHit;
     for (let i = 0; i < n; i++) {
-      if (state[i] !== ACTIVE) continue;
+      const st = state[i];
+      const touched = dHit[i];
+      dHit[i] = 0;
+      if (inv[i] > 0) { inv[i] -= STEP; if (inv[i] < 0) inv[i] = 0; }
+      if (st === RESPAWN) {
+        if (t >= this.respawnAt[i]) {
+          this._placeRespawn(i);
+          state[i] = ACTIVE;
+          inv[i] = INVULN_TIME;
+          this._event(EV_RESPAWNED, i);
+        }
+        continue;
+      }
+      if (st !== ACTIVE) continue;
       const xi = x[i], yi = y[i];
       if (yi > finishY) {
         state[i] = FINISHED;
@@ -505,6 +629,29 @@ export class World {
         this.fallCount++;
         if (typeof tr.pitCap === 'number' && this.fallCount >= tr.pitCap) this.pitsClosed = true;
         continue;
+      }
+      // checkpoints passed (sorted by y; only ever moves forward)
+      if (ncp) {
+        let c = this.cp[i];
+        while (c + 1 < ncp && yi > cps[c + 1].y) c++;
+        this.cp[i] = c;
+      }
+      // red: touched a danger segment/spinner this step, or the centre is inside a zone
+      if (red && inv[i] <= 0 && this.respawns[i] < RESPAWN_CAP) {
+        let hit = touched === 1;
+        if (!hit) for (let k = 0; k < nz; k++) {
+          const z = zones[k];
+          if (xi >= z.x && xi <= z.x + z.w && yi >= z.y && yi <= z.y + z.h) { hit = true; break; }
+        }
+        if (hit) {
+          state[i] = RESPAWN;          // stays where it is for the pop, out of the sim
+          this.respawnAt[i] = t + RESPAWN_DELAY;
+          this.respawns[i]++;
+          this.respawnCount++;
+          vx[i] = 0; vy[i] = 0;
+          this._event(EV_RESPAWN, i);
+          continue;
+        }
       }
       // stuck detection (not while waiting on the start gate)
       if (this.gateOn) continue;
