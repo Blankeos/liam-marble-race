@@ -12,6 +12,7 @@
 
 import { DEFAULT_CONFIG, marbleCountFor, TEAM_MIN, TEAM_MAX, validTeamCount } from './config.js';
 import { loadStateFlags } from './states.js';
+import { loadCountryFlags } from './flags.js';
 import * as ui from './ui.js';
 import * as uisfx from './uisfx.js';
 
@@ -311,7 +312,11 @@ async function goReady() {
   cfg = { ...setupCfg };
   saveCfg(cfg);
   // US States: the 50 flag images must be decoded before the marbles are drawn (cached sprites)
-  if (cfg.look === 'states') { const s0 = session; await safe(() => loadStateFlags(), 4000); if (s0 !== session) return; }
+  if (cfg.look === 'states' || cfg.look === 'flags') {
+    const s0 = session;
+    await safe(() => (cfg.look === 'states' ? loadStateFlags() : loadCountryFlags()), 4000);
+    if (s0 !== session) return;
+  }
   marbles = M.makeMarbles(cfg);
   teams = cfg.mode === 'teams' ? M.teamInfo(cfg) : [];
   const want = cfg.mode === 'teams' ? Math.min(MAX_PLAYERS, cfg.teamCount) : 0;

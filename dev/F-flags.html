@@ -1,0 +1,60 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="../css/fonts.css">
+<title>Flag contact sheet</title>
+<style>
+  html,body{margin:0;background:#eef4fb;font-family:'Nunito',sans-serif;color:#1d2b53}
+  h1{font-family:'Lilita One',sans-serif;font-size:34px;text-align:center;margin:14px 0 6px}
+  .grid{display:grid;grid-template-columns:repeat(var(--cols,5),1fr);gap:14px 10px;padding:8px 14px 20px}
+  .cell{display:flex;flex-direction:column;align-items:center;gap:4px}
+  .pair{display:flex;gap:8px;align-items:center}
+  canvas{display:block}
+  .nm{font-weight:900;font-size:15px;text-align:center;line-height:1.1}
+  .cd{font-weight:800;font-size:12px;opacity:.6}
+</style></head>
+<body>
+<h1 id="t">Country flags</h1>
+<div class="grid" id="g"></div>
+<script type="module">
+// ?set=countries|states  &from=0&to=40  — each cell: the square flag as bundled + the marble (circle) crop
+import { COUNTRIES, paintFlag, loadCountryFlags, loadStateFlags } from '../js/flags.js';
+import { STATES } from '../js/states.js';
+const q = new URLSearchParams(location.search);
+const set = q.get('set') || 'countries';
+await document.fonts.ready;
+await Promise.all([document.fonts.load("40px 'Lilita One'"), document.fonts.load("900 16px 'Nunito'")]);
+if (set === 'states') await loadStateFlags(); else await loadCountryFlags();
+const all = (set === 'states' ? STATES.map((s) => ({ code: s.code, name: s.name, short: s.abbr }))
+  : COUNTRIES.map((c) => ({ code: c.code, name: c.name, short: c.code }))).slice().sort((a, b) => a.name.localeCompare(b.name));
+const from = +(q.get('from') || 0), to = +(q.get('to') || all.length);
+const list = all.slice(from, to);
+document.getElementById('t').textContent = (set === 'states' ? 'US state flags' : 'Country flags') + ` ${from + 1}–${Math.min(to, all.length)} of ${all.length}`;
+const dpr = Math.min(2, devicePixelRatio || 1);
+const S = +(q.get('size') || 96);
+const g = document.getElementById('g');
+g.style.setProperty('--cols', q.get('cols') || '5');
+for (const f of list) {
+  let sq;
+  if (set === 'states') {
+    // the bundled file itself, at its true proportions
+    sq = document.createElement('img'); sq.src = '../flags/us/' + f.short.toLowerCase() + '.webp';
+    sq.style.cssText = `height:${Math.round(S * 0.72)}px;width:auto;max-width:${S * 1.5}px;outline:2px solid #1d2b53`;
+  } else {
+    sq = document.createElement('canvas'); sq.width = sq.height = S * dpr; sq.style.width = sq.style.height = S + 'px';
+    const x = sq.getContext('2d');
+    paintFlag(x, f.code, 0, 0, S * dpr, S * dpr);
+    x.strokeStyle = '#1d2b53'; x.lineWidth = 2; x.strokeRect(1, 1, S * dpr - 2, S * dpr - 2);
+  }
+  const ci = document.createElement('canvas'); const C = Math.round(S * 0.62); ci.width = ci.height = C * dpr; ci.style.width = ci.style.height = C + 'px';
+  const y = ci.getContext('2d'); const r = C * dpr / 2;
+  y.save(); y.beginPath(); y.arc(r, r, r - 2, 0, 7); y.clip(); paintFlag(y, f.code, 0, 0, C * dpr, C * dpr); y.restore();
+  y.lineWidth = 3; y.strokeStyle = '#1d2b53'; y.beginPath(); y.arc(r, r, r - 2, 0, 7); y.stroke();
+  const cell = document.createElement('div'); cell.className = 'cell';
+  const pair = document.createElement('div'); pair.className = 'pair'; pair.append(sq, ci);
+  const nm = document.createElement('div'); nm.className = 'nm'; nm.textContent = f.name;
+  const cd = document.createElement('div'); cd.className = 'cd'; cd.textContent = f.short;
+  cell.append(pair, nm, cd); g.append(cell);
+}
+document.body.dataset.ready = '1';
+</script>
+</body></html>

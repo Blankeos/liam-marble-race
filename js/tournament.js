@@ -9,7 +9,7 @@
 // Other modules (tracks, race, fx, sky, game, audio) are loaded with dynamic import and every call is
 // guarded, so a missing piece degrades instead of breaking the tournament.
 
-import { COUNTRIES, paintFlag, flagEmoji } from './flags.js';
+import { COUNTRIES, paintFlag, flagEmoji, loadCountryFlags } from './flags.js';
 import { STATES, loadStateFlags } from './states.js';
 import { icon } from './icons.js';
 import * as uisfx from './uisfx.js';
@@ -410,6 +410,7 @@ class Tournament {
       this.mount();
       this.show(h('div', { class: 'tny-loading' }, ic('trophy', 'tny-deco tny-gold-ic'), bigText('Loading…')));
       await this.load();
+      await Promise.race([loadCountryFlags(), new Promise((r) => setTimeout(r, 4000))]);
       this.check();
       this.setup();
       this.sky((this.theme && this.theme.skyMood) || 'day', 0);

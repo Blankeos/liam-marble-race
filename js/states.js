@@ -1,7 +1,7 @@
 // states.js — the "US States" marble look: 50 marbles, one per state, each wearing its real flag.
 //
 // Flags are public-domain state flags (Wikimedia Commons, via flagcdn.com), rasterized once to small
-// 540×360 WebP files in /flags/us/<abbr>.webp (~700 KB total) and precached by sw.js for offline play.
+// 640px-tall WebP files at each flag's true proportions, in /flags/us/<abbr>.webp (~1.3 MB total, crisp up to the winner-screen size) and precached by sw.js for offline play.
 // Many state flags are "seal on blue", which reads as a plain blue blob at marble size, so every state
 // marble also gets its 2-letter code (CA, TX, NY…) as a small bold badge.
 //
@@ -60,7 +60,8 @@ export function loadStateFlags() {
       const done = () => { IMGS.set(s.code, img); resolve(); };
       if (img.decode) img.decode().then(done, done); else done();
     };
-    img.onerror = () => resolve();
+    let tries = 0;
+    img.onerror = () => { if (++tries <= 2) setTimeout(() => { img.src = img.src.split('?')[0] + '?r=' + tries; }, 250 * tries); else resolve(); };
     img.src = new URL(s.abbr.toLowerCase() + '.webp', base).href;
   }))).then(() => {
     ready = true;
@@ -97,11 +98,24 @@ function badge(g, w, h, abbr) {
   g.fillText(abbr, cx, cy + bh * 0.04);
 }
 
+// Horizontal point of the flag to center on the marble (0 = hoist, 1 = fly); default 0.5.
+const FOCUS = { TX: 0.3, NC: 0.3, GA: 0.33, AK: 0.4 };
+
 function painter(s) {
   return (g, w, h) => {
     const img = IMGS.get(s.code);
     if (img) {
-      g.drawImage(img, 0, 0, w, h);
+      // keep the flag's real proportions (Hawaii 1:2, Ohio's burgee…): cover the rect, centered
+      const k = Math.max(w / img.naturalWidth, h / img.naturalHeight);
+      const dw = img.naturalWidth * k, dh = img.naturalHeight * k;
+      g.fillStyle = s.trail;
+      g.fillRect(0, 0, w, h);
+      // Marbles show a centered circle; flags whose emblem sits at the hoist (Texas star, NC, Georgia)
+      // slide over so the emblem is on the marble, while the circle stays fully covered.
+      const R = Math.min(w, h) / 2.08;
+      const fx = FOCUS[s.abbr] == null ? 0.5 : FOCUS[s.abbr];
+      const x = Math.min(w / 2 - R, Math.max(w / 2 + R - dw, w / 2 - fx * dw));
+      g.drawImage(img, x, (h - dh) / 2, dw, dh);
     } else {
       // not decoded yet: the state's main color with a soft gradient
       const gr = g.createLinearGradient(0, 0, 0, h);

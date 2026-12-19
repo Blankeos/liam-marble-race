@@ -1,0 +1,26 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="../css/fonts.css"><title>Flag marbles zoomed</title>
+<style>html,body{margin:0;background:linear-gradient(#4fc3ff,#bfe9ff)}canvas{display:block;margin:0 auto}</style></head>
+<body><canvas id="c"></canvas>
+<script type="module">
+import { Juice } from '../js/juice.js';
+import { COUNTRIES, loadCountryFlags } from '../js/flags.js';
+await document.fonts.ready; await document.fonts.load("40px 'Lilita One'");
+await loadCountryFlags();
+const codes = (new URLSearchParams(location.search).get('c') || 'BR,MX,SA,KZ,US').split(',');
+const ms = codes.map((code, id) => { const c = COUNTRIES.find((x) => x.code === code); return { id, name: c.name, color: c.trail, label: '', team: null, flag: c.code, trail: c.trail }; });
+const juice = new Juice();
+const W = 820, H = 760, dpr = 2, cv = document.getElementById('c');
+cv.width = W * dpr; cv.height = H * dpr; cv.style.width = W + 'px'; cv.style.height = H + 'px';
+const ctx = cv.getContext('2d');
+function draw() {
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, H);
+  ctx.font = "26px 'Lilita One'"; ctx.textAlign = 'center'; ctx.lineWidth = 5; ctx.strokeStyle = '#1d2b53'; ctx.fillStyle = '#fff';
+  const pos = [[150, 150], [410, 150], [670, 150], [280, 420], [540, 420]];
+  ms.forEach((m, i) => { const [x, y] = pos[i]; juice.drawMarble(ctx, m, { x, y, r: 110, vx: 0, vy: 0, rot: 0, highlighted: false });
+    ctx.strokeText(m.name, x, y + 145); ctx.fillText(m.name, x, y + 145); });
+  ctx.strokeText('race size', W / 2, 640); ctx.fillText('race size', W / 2, 640);
+  ms.forEach((m, i) => juice.drawMarble(ctx, m, { x: 250 + i * 80, y: 700, r: 18, vx: 0, vy: 0, rot: 0, highlighted: false }));
+}
+let n = 0; (function loop() { juice.update(1 / 60); draw(); if (n++ < 20) requestAnimationFrame(loop); })();
+</script></body></html>
