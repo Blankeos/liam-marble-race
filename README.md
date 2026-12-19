@@ -20,5 +20,5 @@ Credits: Phosphor Icons (MIT), Lilita One and Nunito (SIL OFL).
 
 Flags (accuracy checked against each flag's current Wikimedia Commons page):
 - Country flags: the current official flags from Wikimedia Commons ("Flag of <country>.svg"; public domain / free licenses per file), svgo-optimized in `flags/world/`.
-- US state flags: the current public-domain state flags from Wikimedia Commons (Minnesota 2024, Utah 2024, Mississippi 2021), rasterized to WebP at true proportions in `flags/us/`.
+- US state flags: the same verified set as the liam-states game (current Wikimedia Commons files, hand-checked 2026-12-19; notes in liam-states `dev/flags-check/`), rendered by Wikimedia at 640 px tall, true proportions, WebP in `flags/us/`. Minnesota 2024, Utah 2024, Mississippi 2021.
 - Audit sheets: `dev/F-flags.html?set=countries` and `?set=states`.

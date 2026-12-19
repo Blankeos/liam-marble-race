@@ -1,7 +1,9 @@
 // states.js — the "US States" marble look: 50 marbles, one per state, each wearing its real flag.
 //
-// Flags are the CURRENT public-domain state flags from Wikimedia Commons ("Flag of <state>.svg"), rasterized once to
-// 640px-tall WebP files at each flag's true proportions, in /flags/us/<abbr>.webp (~1.3 MB total, crisp up to the winner-screen size) and precached by sw.js for offline play.
+// Flags are the SAME verified set as the liam-states game (~/Desktop/Projects/liam-states/dev/flags-check: current
+// Wikimedia Commons "Flag of <State>.svg" files, checked by hand 2026-12-19), rendered by Wikimedia's own renderer at
+// 640 px tall, true aspect ratio (no stretching; Ohio keeps its transparent swallowtail), WebP in /flags/us/<abbr>.webp
+// (~1.5 MB total, crisp up to the winner-screen size), precached by sw.js for offline play.
 // Many state flags are "seal on blue", which reads as a plain blue blob at marble size, so every state
 // marble also gets its 2-letter code (CA, TX, NY…) as a small bold badge.
 //
