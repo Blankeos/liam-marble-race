@@ -262,6 +262,27 @@ Piece = { id: string, type, x, y, rot /*radians*/, ...size }
   - Main wires `onRace(doc)` to setup with `cfg.theme = 'custom:'+doc.id` preselected, then the normal flow (setup, pick, GET READY, race, eliminations, winner).
 - Same look as the rest of the game: Phosphor icons through `icon()` (new editor aliases: block, peg, ramp, spinner, bumper, hole, funnel, finish, trash, undo, redo, grid, move, save, open, duplicate, snap, zoom-in, zoom-out, length, template), NO emojis as UI, Lilita One / Nunito, the bevel rule, and buttons ≥ 44px. Touch-first: pointer events, `touch-action: none` on the editor canvas.
 
+## 🟥 Red = respawn (added 2026-12-19, Liam's rule)
+**Green surfaces are safe, red surfaces respawn the marble.** Touching red is NOT elimination: the marble pops in a small red flash with a "zap" sound, disappears, and **respawns** a moment later at the start, or at the last checkpoint it passed, with a short invulnerable blink. It only costs time, so it often decides last place.
+
+**Track data (plain JSON, additive):**
+```js
+segments[k].danger = true          // a red bar (any segment kind may be dangerous; rendering: red + hazard stripe + pulsing glow)
+spinners[k].danger = true          // red spinner arms
+zones: [{ x, y, w, h }]            // red pads / zones (axis-aligned rects): a marble whose CENTER enters is "touched"
+checkpoints: [{ y, xs: [x, ...] }] // horizontal checkpoint line at y (drawn as a dashed green line with a small flag);
+                                   // xs = 3..6 clear x positions just BELOW y (y + 30) where a respawned marble can be dropped safely
+```
+- Normal pieces stay as they are (neutral theme colors); red reads clearly against them. Checkpoint lines are green.
+- **Physics** (`physics.js`): touching red, meaning a collision with a `danger` segment or spinner or the centre inside a zone, sets the marble to the new state `RESPAWN = 4` and emits a new event `EV_RESPAWN = 3`. Its position stays in place for the pop, and it leaves the sim (no collisions). After `RESPAWN_DELAY` (0.6 s sim) it is placed at the respawn point (the last checkpoint passed, else the spawn area) with zero velocity. It becomes ACTIVE again with `invuln[i]` set for 1.2 s of sim time (red is ignored while invulnerable). Emit `EV_RESPAWNED = 4` when it reappears. Crossing a checkpoint line (centre y > cp.y) records `cp[i] = index`.
+  - Respawn-loop guard: after `RESPAWN_CAP` (5) respawns in one race, that marble ignores red for the rest of the race.
+  - Respawn points: pick among `xs` (or spread across the spawn rect) and avoid stacking on another marble (try the spots in order).
+- **Race** (`race.js`): on EV_RESPAWN: a small red flash pop at the marble (juice), `sfx.play('zap')`, and hide the marble. On EV_RESPAWNED: the marble blinks (alpha flicker) while invulnerable, with a small "RESPAWN!" tag near it for about 1 s. Standings and progress keep working: a respawned marble simply has less progress. The finish order is event-based, so it stays correct. Render interpolation must not smear the teleport (it already skips jumps > 60 units).
+- **Director:** a respawn of the player's (highlighted) marble is interesting. Respawns of others never get a replay.
+- **Generated tracks** (`tracks.js`): a few red pieces per course, scaling with marbles alive like pits do (`DANGER.red*` knobs). Some ramps become red, some spinners get red arms, and a few small red pads sit in places marbles may hit. Never make a section impossible: there must always be a non-red path (e.g. never more than one of a pair of split lanes red, never the final funnel or chute, never side walls, never all spinners in a row). Add 1–3 checkpoints on longer tracks, in the clear gaps between sections. The last-place fight (2–3 marbles left) has fewer or no red pieces.
+- **Create mode:** new piece types `'redbar' {len}`, `'redpad' {w 40..300, h 30..160}`, `'redspinner' {len, speed}`, and `'checkpoint'` (y only; spans the course; the compiler computes `xs`). The editor palette gets "Red bar", "Red pad", "Red spinner" and "Checkpoint" tiles (red tiles visibly red; Phosphor icons).
+- **Balance:** `node dev/R-games.mjs` must still give 40 marbles ≈ 8–14 rounds, and no respawn loops (each race ends normally, few timeouts).
+
 ## Flow (B implements in main.js)
 start → (Play | setup) → ready → loop { generateTrack → new Race → countdown → start → 'done' → resolveRound → race.eliminate(eliminated) + callout(count) → round screen (auto-continue after ~3 s, or tap Next) } → winner.
 
