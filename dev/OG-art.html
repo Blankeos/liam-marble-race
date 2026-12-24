@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>OG: share image</title>
+<!-- The link preview picture, drawn by the game's own sky, track, marble and title code.
+     dev/OG-render.sh photographs it at 1200x630 into icons/og-1.jpg. -->
+<link rel="stylesheet" href="../css/fonts.css">
+<link rel="stylesheet" href="../css/style.css">
+<style>
+  html, body { width: 1200px; height: 630px; overflow: hidden; }
+  #sky, #art { position: absolute; left: 0; top: 0; width: 1200px; height: 630px; }
+  #art { z-index: 1; }
+  .title { position: absolute; z-index: 2; left: 0; right: 0; top: 40px; font-size: 118px; line-height: .92; }
+  .title .ch { animation: none; transform: translateY(var(--dy)) rotate(var(--rot)); }
+</style>
+</head>
+<body>
+<canvas id="sky"></canvas>
+<canvas id="art"></canvas>
+<h1 class="title" id="title"></h1>
+<div id="marble-parade" hidden></div>
+<script type="module">
+// same clouds every time
+let seed = 7;
+Math.random = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+
+const { initSky } = await import('../js/sky.js');
+const { Juice } = await import('../js/juice.js');
+const { drawTrack, buildFrame, FRAME, THEMES } = await import('../js/tracks.js');
+const { countryByCode, loadCountryFlags } = await import('../js/flags.js');
+const { renderStart } = await import('../js/ui.js');
+
+initSky(document.getElementById('sky'));
+renderStart();
+document.querySelectorAll('.title .ch').forEach((ch, i) => {
+  ch.style.setProperty('--dy', [0, -5, 2][i % 3] + 'px');
+  ch.style.setProperty('--rot', [-4, 3, -2, 4][i % 4] + 'deg');
+});
+await Promise.all([loadCountryFlags(), document.fonts.load('100px "Lilita One"')]);
+
+const DPR = devicePixelRatio;
+const canvas = document.getElementById('art');
+canvas.width = 1200 * DPR; canvas.height = 630 * DPR;
+const ctx = canvas.getContext('2d');
+
+// the real finish funnel, zoomed until its side walls are off the picture; its corners sit at y = TIP
+const Z = 1.32, TIP = 508, FIN = 2000;
+const CORNER = 600 - FRAME.chuteHalf * Z;
+const track = buildFrame(FIN, 'sky');
+track.decor = track.decor.filter((d) => d.type === 'finishflag');
+const tipWorld = FIN - 52;
+ctx.setTransform(DPR * Z, 0, 0, DPR * Z, DPR * (600 - 500 * Z), DPR * (TIP - tipWorld * Z));
+drawTrack(ctx, track, THEMES.sky, 0);
+ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+
+// marbles: where each one is, and the way it came from (for its trail)
+const slopeY = (x) => TIP - (CORNER - (x < 600 ? x : 1200 - x)) * Math.tan(Math.PI / 6);
+const onRamp = (x, r) => slopeY(x) - (r + 10) / Math.cos(Math.PI / 6);
+const rolling = (code, x, r, rot) => ({ code, x, y: onRamp(x, r), r, rot, from: [x < 600 ? -1 : 1, -Math.tan(Math.PI / 6)] });
+const flying = (code, x, y, r, rot, from) => ({ code, x, y, r, rot, from });
+const cast = [
+  rolling('BR', 88, 50, -0.3),
+  rolling('US', 238, 56, 0.15),
+  rolling('JP', 1118, 50, 0),
+  rolling('PH', 966, 56, -0.15),
+  flying('CA', 600, 470, 60, 0.12, [0.25, -1]),
+  flying('KR', 150, 118, 42, 0.2, [-0.7, -1]),
+  flying('DE', 1062, 150, 42, -0.25, [0.6, -1]),
+];
+const juice = new Juice({ spriteScale: 2 * DPR });
+const scratch = document.createElement('canvas').getContext('2d');
+const STEPS = 40;
+for (let k = STEPS; k >= 0; k--) {
+  juice.update(1 / 60);
+  cast.forEach((m, i) => {
+    const c = countryByCode(m.code);
+    const d = k * 7;
+    juice.drawMarble(k ? scratch : ctx, { id: i, name: c.name, color: c.trail, label: '', team: null, flag: c.code, trail: c.trail },
+      { x: m.x + m.from[0] * d, y: m.y + m.from[1] * d, r: m.r, vx: 0, vy: 0, rot: m.rot, alpha: 1, scale: 1 });
+  });
+}
+document.body.dataset.ready = '1';
+</script>
+</body>
+</html>

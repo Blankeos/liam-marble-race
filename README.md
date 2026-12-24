@@ -13,6 +13,9 @@ python3 -m http.server 5170   # then open http://localhost:5170
 ```
 `?dev` exposes debug hooks; dev harnesses live in `dev/`. Architecture and module contracts: `CONTRACT.md`.
 
+## Share image
+`dev/OG-render.sh` redraws `icons/og-1.jpg` (the link preview) from `dev/OG-art.html`, using the game's own sky, track and marbles. Raise the number in the file name when the art changes.
+
 ## Deploy
 `./deploy.sh` uploads to Cloudflare Pages (project `liam-marble-race`) on the **personal** wrangler profile.
 
